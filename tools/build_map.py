@@ -49,14 +49,14 @@ RAW_TERRITORIES = [
     ("CT", "Connecticut", "CT", "NE", 864, 198, {}),
     ("NY_UP", "Upstate New York", "UPNY", "NE", 820, 152, {}),
     ("NY_HV", "Hudson Valley (West Point)", "WP", "NE", 832, 188, {"govCore": True, "govLabel": "West Point"}),
-    ("NYC", "New York City & LI", "NYC", "NE", 856, 224, {"capital": "New York"}),
+    ("NYC", "New York City & LI", "NYC", "NE", 856, 224, {"capital": "New York", "airport": True}),
 
     # 2. Mid-Atlantic & Capital (7)
     ("PA_W", "Western Pennsylvania", "WPA", "MA", 748, 228, {}),
     ("PA_E", "Eastern PA & Philly", "PHL", "MA", 796, 228, {}),
     ("NJ", "New Jersey", "NJ", "MA", 836, 254, {}),
     ("MD", "Maryland & Chesapeake", "MD", "MA", 798, 272, {"govCore": True, "govLabel": "Ft. Meade"}),
-    ("DC", "D.C. & Northern VA", "DC", "MA", 772, 294, {"govCore": True, "govLabel": "Pentagon / DC", "capital": "Washington, D.C."}),
+    ("DC", "D.C. & Northern VA", "DC", "MA", 772, 294, {"govCore": True, "govLabel": "Pentagon / DC", "capital": "Washington, D.C.", "airport": True}),
     ("VA", "Virginia & Hampton Roads", "VA", "MA", 774, 330, {"govCore": True, "govLabel": "Norfolk Naval"}),
     ("WV", "West Virginia", "WV", "MA", 726, 286, {}),
 
@@ -64,7 +64,7 @@ RAW_TERRITORIES = [
     ("NC_W", "Piedmont & Appalachia", "WNC", "DS", 734, 358, {}),
     ("NC_E", "Coastal Carolina", "ENC", "DS", 794, 368, {}),
     ("SC", "South Carolina", "SC", "DS", 764, 404, {}),
-    ("GA_N", "Atlanta & North GA", "ATL", "DS", 698, 406, {}),
+    ("GA_N", "Atlanta & North GA", "ATL", "DS", 698, 406, {"airport": True}),
     ("GA_S", "Savannah & South GA", "SGA", "DS", 726, 444, {}),
     ("AL", "Alabama", "AL", "DS", 648, 422, {}),
     ("MS", "Mississippi", "MS", "DS", 602, 426, {}),
@@ -73,7 +73,7 @@ RAW_TERRITORIES = [
     ("FL_PAN", "FL Panhandle", "PFL", "FG", 674, 466, {}),
     ("FL_JAX", "Jacksonville & North FL", "JAX", "FG", 732, 476, {}),
     ("FL_SPACE", "Cape Canaveral", "CAPE", "FG", 756, 512, {"govCore": True, "govLabel": "Cape Canaveral"}),
-    ("FL_MIA", "Miami & South FL", "MIA", "FG", 756, 550, {"capital": "Miami"}),
+    ("FL_MIA", "Miami & South FL", "MIA", "FG", 756, 550, {"capital": "Miami", "airport": True}),
     ("LA", "Louisiana", "LA", "FG", 558, 456, {}),
 
     # 5. Great Lakes (8)
@@ -82,7 +82,7 @@ RAW_TERRITORIES = [
     ("MI_L", "Michigan (Lower)", "MI", "MW", 666, 174, {}),
     ("MI_U", "Upper Peninsula", "UP", "MW", 606, 128, {}),
     ("IN", "Indiana", "IN", "MW", 636, 256, {}),
-    ("IL_CHI", "Chicago & North IL", "CHI", "MW", 588, 224, {"capital": "Chicago"}),
+    ("IL_CHI", "Chicago & North IL", "CHI", "MW", 588, 224, {"capital": "Chicago", "airport": True}),
     ("IL_S", "Central & South IL", "SIL", "MW", 586, 286, {}),
     ("WI", "Wisconsin", "WI", "MW", 558, 170, {}),
 
@@ -98,7 +98,7 @@ RAW_TERRITORIES = [
     # 7. Texas & South Central (6)
     ("AR", "Arkansas", "AR", "TX", 538, 386, {}),
     ("OK", "Oklahoma", "OK", "TX", 456, 364, {}),
-    ("TX_N", "Dallas-Fort Worth", "DFW", "TX", 464, 422, {}),
+    ("TX_N", "Dallas-Fort Worth", "DFW", "TX", 464, 422, {"airport": True}),
     ("TX_C", "Austin & Hill Country", "AUS", "TX", 448, 476, {"capital": "Austin"}),
     ("TX_G", "Houston & Gulf TX", "HOU", "TX", 502, 476, {}),
     ("TX_W", "West Texas & El Paso", "WTX", "TX", 374, 444, {}),
@@ -107,18 +107,18 @@ RAW_TERRITORIES = [
     ("MT_WY", "Montana & Wyoming", "MT/WY", "MT", 294, 156, {}),
     ("ID", "Idaho", "ID", "MT", 198, 166, {}),
     ("UT", "Utah", "UT", "MT", 236, 278, {}),
-    ("CO_FRONT", "Colorado (NORAD)", "NORAD", "MT", 328, 286, {"govCore": True, "govLabel": "NORAD"}),
+    ("CO_FRONT", "Colorado (NORAD)", "NORAD", "MT", 328, 286, {"govCore": True, "govLabel": "NORAD", "airport": True}),
     ("NM", "New Mexico", "NM", "MT", 310, 380, {}),
     ("AZ", "Arizona", "AZ", "MT", 218, 372, {}),
 
     # 9. Pacific & California (7)
-    ("WA_W", "Seattle & Puget Sound", "SEA", "PC", 92, 96, {"capital": "Seattle"}),
+    ("WA_W", "Seattle & Puget Sound", "SEA", "PC", 92, 96, {"capital": "Seattle", "airport": True}),
     ("WA_E", "Inland Northwest", "EWA", "PC", 148, 108, {}),
     ("OR", "Oregon", "OR", "PC", 104, 178, {}),
     ("NV", "Nevada", "NV", "PC", 162, 266, {}),
     ("CA_N", "Northern California", "NCA", "PC", 88, 256, {}),
     ("CA_BAY", "Bay Area & Valley", "BAY", "PC", 96, 326, {}),
-    ("CA_S", "Los Angeles & SoCal", "LA", "PC", 136, 380, {"capital": "Los Angeles"}),
+    ("CA_S", "Los Angeles & SoCal", "LA", "PC", 136, 380, {"capital": "Los Angeles", "airport": True}),
 ]
 
 # Explicit bonus/bridge adjacencies in addition to shared Voronoi borders
@@ -290,6 +290,7 @@ def main():
             "govCore": bool(flags.get("govCore", False)),
             "govLabel": flags.get("govLabel"),
             "capital": flags.get("capital"),
+            "airport": bool(flags.get("airport", False)),
         })
 
     out = {

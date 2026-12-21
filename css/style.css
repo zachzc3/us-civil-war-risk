@@ -7,6 +7,8 @@
   --muted: #5a6470;
   --ocean: #cfe0ec;
   --ocean-grid: rgba(45, 76, 102, 0.08);
+  --neutral-tile: #e5dfd0;
+  --neutral-badge: #767d87;
   --map-outline: #2f3b47;
   --tile-stroke: rgba(255, 255, 255, 0.72);
   --link-stroke: rgba(28, 34, 41, 0.45);
@@ -27,6 +29,8 @@
   --muted: #98a6b5;
   --ocean: #13202e;
   --ocean-grid: rgba(155, 190, 224, 0.06);
+  --neutral-tile: #273240;
+  --neutral-badge: #4c5969;
   --map-outline: #8fa3b8;
   --tile-stroke: rgba(16, 21, 28, 0.65);
   --link-stroke: rgba(220, 232, 245, 0.45);
@@ -222,7 +226,7 @@ code {
 /* Main layout */
 .layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
+  grid-template-columns: minmax(0, 1fr) 372px;
   gap: 14px;
   padding: 14px 18px 22px;
   max-width: 1520px;
@@ -343,6 +347,36 @@ code {
   stroke-dasharray: 5 3;
 }
 
+.tile-poly.is-neutral {
+  fill: var(--neutral-tile);
+  stroke: rgba(100, 110, 120, 0.38);
+}
+
+.tile-poly.is-claimable {
+  stroke: #22c55e;
+  stroke-width: 2.6;
+  stroke-dasharray: 5 3;
+}
+
+.tile-poly.is-airlift {
+  stroke: #38bdf8;
+  stroke-width: 2.8;
+  stroke-dasharray: 6 3;
+}
+
+.badge-airport {
+  font-size: 9px;
+  fill: #0ea5e9;
+  stroke: rgba(0, 0, 0, 0.65);
+  stroke-width: 0.4px;
+  text-anchor: middle;
+}
+
+.badge-circle.is-neutral {
+  stroke: rgba(255, 255, 255, 0.35);
+  stroke-width: 1;
+}
+
 .tile-poly.is-dim {
   opacity: 0.52;
 }
@@ -436,6 +470,16 @@ code {
 
 .legend-star {
   color: var(--gold);
+}
+
+.btn-claim {
+  background: #1d8a4e;
+  border-color: #1d8a4e;
+  color: #fff;
+}
+
+.legend-air {
+  color: #0ea5e9;
 }
 
 .legend-dot {

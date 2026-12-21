@@ -12,14 +12,17 @@
 
   const CARD_TYPES = ["Infantry", "Armor", "Air"];
   const TRADE_VALUES = [4, 6, 8, 10, 12, 15];
+  const REBEL_CAPITALS = ["TX_C", "CA_S", "IL_CHI", "NYC", "WA_W"];
+  const CAPITAL_BONUS = 2;
 
   const state = {
     map: null,
     tById: {},
     rById: {},
     playerCount: 4,
+    openingMode: "frontier", // frontier | full
     factions: [],
-    owners: {},   // territoryId -> factionIndex
+    owners: {},   // territoryId -> factionIndex | undefined (unclaimed)
     troops: {},   // territoryId -> int
     turnIdx: 0,
     turnNum: 1,
@@ -149,6 +152,15 @@
         g.appendChild(cap);
       }
 
+      if (t.airport) {
+        const air = document.createElementNS(ns, "text");
+        air.setAttribute("x", t.x + 15);
+        air.setAttribute("y", t.y - 6);
+        air.setAttribute("class", "badge-airport");
+        air.textContent = "✈";
+        g.appendChild(air);
+      }
+
       badgesLayer.appendChild(g);
     });
   }
@@ -211,20 +223,32 @@
     const n = state.playerCount;
     const govShare = getGovShare(n);
     const rem = 60 % n;
-    $("gov-summary").innerHTML =
-      `<strong>Federal Government scaling (${n} factions):</strong> ` +
-      `Starts with <strong>${govShare + (rem > 0 ? 1 : 0)} territories</strong> ` +
-      `(always including <em>D.C./NoVA, Virginia, Maryland, West Point, Colorado/NORAD, and Cape Canaveral</em>, each with <strong>+2 bonus garrison</strong>).`;
+    if (state.openingMode === "frontier") {
+      const govTroops = n === 2 ? 5 : 4;
+      $("gov-summary").innerHTML =
+        `<strong>Empty Frontier (${n} factions):</strong> ` +
+        `Federal Government starts with its <strong>6 fixed core sites</strong> (${govTroops} troops each). ` +
+        `Each Rebel faction starts with <strong>1 Capital stronghold</strong> (5 troops). ` +
+        `All other tiles start <strong>unclaimed</strong> — march in to claim free!`;
+    } else {
+      $("gov-summary").innerHTML =
+        `<strong>Classic Full Map (${n} factions):</strong> ` +
+        `Federal Government starts with <strong>${govShare + (rem > 0 ? 1 : 0)} territories</strong> ` +
+        `(always including <em>D.C./NoVA, Virginia, Maryland, West Point, Colorado/NORAD, and Cape Canaveral</em>, each with <strong>+2 bonus garrison</strong>).`;
+    }
 
     const container = $("setup-slots");
     container.innerHTML = "";
     for (let i = 0; i < n; i++) {
       const p = FACTION_PRESETS[i];
+      const homeLabel = state.openingMode === "frontier" && i > 0
+        ? ` · ${state.tById[REBEL_CAPITALS[i - 1]]?.short || ""}`
+        : "";
       const row = document.createElement("div");
       row.className = "slot-row";
       row.innerHTML = `
         <span class="swatch" style="background:${p.color}"></span>
-        <input type="text" data-idx="${i}" value="${p.name}" maxlength="26" ${i === 0 ? "aria-label='Government name'" : ""} />
+        <input type="text" data-idx="${i}" value="${p.name}" maxlength="26" ${i === 0 ? "aria-label='Government name'" : ""} title="${p.name}${homeLabel}" />
         <select data-idx="${i}" aria-label="Control type for ${p.name}">
           <option value="human" ${p.ctrl === "human" ? "selected" : ""}>Human</option>
           <option value="ai" ${p.ctrl === "ai" ? "selected" : ""}>AI</option>
@@ -235,6 +259,9 @@
 
     document.querySelectorAll("#player-count-btns button").forEach((btn) => {
       btn.classList.toggle("active", Number(btn.dataset.n) === n);
+    });
+    document.querySelectorAll("#opening-mode-btns button").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.mode === state.openingMode);
     });
   }
 
@@ -276,6 +303,37 @@
 
     // 1. Always give the 6 fixed Government Core sites to Faction 0 (Federal Government)
     const govCores = state.map.territories.filter((t) => t.govCore).map((t) => t.id);
+
+    if (state.openingMode === "frontier") {
+      // Mostly empty map: Gov holds its 6 core sites; each Rebel holds 1 Capital stronghold.
+      const govTroops = n === 2 ? 5 : 4;
+      govCores.forEach((id) => {
+        state.owners[id] = 0;
+        state.troops[id] = govTroops;
+      });
+      for (let i = 1; i < n; i++) {
+        const capId = REBEL_CAPITALS[i - 1];
+        if (capId && state.owners[capId] === undefined) {
+          state.owners[capId] = i;
+          state.troops[capId] = 5;
+        }
+      }
+      state.map.territories.forEach((t) => {
+        if (state.owners[t.id] === undefined) {
+          state.troops[t.id] = 0;
+        }
+      });
+
+      $("setup-modal").classList.add("hidden");
+      $("victory-modal").classList.add("hidden");
+      $("btn-close-setup").classList.remove("hidden");
+
+      const unclaimed = state.map.territories.filter((t) => state.owners[t.id] === undefined).length;
+      logEvent(`Empty Frontier started (${n} factions): Gov holds 6 core sites, Rebels hold Capital strongholds, ${unclaimed} tiles unclaimed.`);
+      beginTurn();
+      return;
+    }
+
     const govTarget = Math.floor(60 / n) + (60 % n > 0 ? 1 : 0);
     const assigned = new Set(govCores);
     govCores.forEach((id) => {
@@ -340,11 +398,16 @@
     );
   }
 
+  function getOwnedCapitals(fi) {
+    return state.map.territories.filter((t) => t.capital && state.owners[t.id] === fi);
+  }
+
   function calcReinforcements(fi) {
     const owned = getOwned(fi).length;
     const base = Math.max(3, Math.floor(owned / 3));
     const regBonus = getOwnedRegions(fi).reduce((s, r) => s + r.bonus, 0);
-    return { base, regBonus, total: base + regBonus };
+    const capBonus = getOwnedCapitals(fi).length * CAPITAL_BONUS;
+    return { base, regBonus, capBonus, total: base + regBonus + capBonus };
   }
 
   function findCardSet(cards) {
@@ -392,6 +455,21 @@
       }
     }
     return false;
+  }
+
+  function canFortifyOrAirlift(fromId, toId, fi) {
+    if (fromId === toId) return false;
+    if (state.owners[fromId] !== fi || state.owners[toId] !== fi) return false;
+    if (state.tById[fromId].airport && state.tById[toId].airport) return true;
+    return isConnectedOwned(fromId, toId, fi);
+  }
+
+  function isAirliftPair(fromId, toId, fi) {
+    return (
+      state.tById[fromId].airport &&
+      state.tById[toId].airport &&
+      !isConnectedOwned(fromId, toId, fi)
+    );
   }
 
   function rollDice(count) {
@@ -470,7 +548,7 @@
     state.capturedThisTurn = false;
     state.lastRoll = null;
 
-    logEvent(`— Turn ${state.turnNum}: ${f.name} (+${r.total}: ${r.base} base, +${r.regBonus} regions).`);
+    logEvent(`— Turn ${state.turnNum}: ${f.name} (+${r.total}: ${r.base} base, +${r.capBonus} capitals, +${r.regBonus} regions).`);
     render();
 
     if (f.ctrl === "ai") {
@@ -520,15 +598,40 @@
       state.reinforceLeft -= 1;
     }
 
-    // 3. Attack favorable targets
+    // 3. Expand into unclaimed tiles first, then attack favorable enemy targets
     state.phase = "attack";
-    let attacks = 0;
-    while (attacks < 14 && state.phase !== "gameover") {
+    let actions = 0;
+    while (actions < 14 && state.phase !== "gameover") {
+      // Priority A: free-claim adjacent unclaimed tiles (preferring Capitals & Airports)
+      let bestClaim = null;
+      for (const fromId of getOwned(fi)) {
+        if (state.troops[fromId] < 2) continue;
+        for (const toId of state.tById[fromId].neighbors) {
+          if (state.owners[toId] !== undefined) continue;
+          const t = state.tById[toId];
+          const score = (t.capital ? 10 : 0) + (t.airport ? 6 : 0) + state.troops[fromId] * 0.1;
+          if (!bestClaim || score > bestClaim.score) {
+            bestClaim = { fromId, toId, score };
+          }
+        }
+      }
+      if (bestClaim) {
+        actions += 1;
+        const moveAmt = Math.max(1, Math.floor((state.troops[bestClaim.fromId] - 1) * 0.6));
+        state.owners[bestClaim.toId] = fi;
+        state.troops[bestClaim.fromId] -= moveAmt;
+        state.troops[bestClaim.toId] = moveAmt;
+        state.capturedThisTurn = true;
+        logEvent(`${f.name} claimed ${state.tById[bestClaim.toId].name} (${moveAmt} troops).`);
+        continue;
+      }
+
+      // Priority B: attack favorable enemy targets
       let best = null;
       for (const fromId of getOwned(fi)) {
         if (state.troops[fromId] < 3) continue;
         for (const toId of state.tById[fromId].neighbors) {
-          if (state.owners[toId] === fi) continue;
+          if (state.owners[toId] === undefined || state.owners[toId] === fi) continue;
           const diff = state.troops[fromId] - state.troops[toId];
           if (diff >= 2 && (!best || diff > best.diff)) {
             best = { fromId, toId, diff };
@@ -536,7 +639,7 @@
         }
       }
       if (!best) break;
-      attacks += 1;
+      actions += 1;
       let res = null;
       while (state.troops[best.fromId] >= 2 && state.owners[best.toId] !== fi) {
         res = resolveRoll(best.fromId, best.toId);
@@ -551,7 +654,7 @@
       }
     }
 
-    // 4. Simple fortify from safest interior tile to strongest border
+    // 4. Simple fortify/airlift from safest interior tile to an active border
     const myOwned = getOwned(fi);
     const interior = myOwned
       .filter((id) => state.troops[id] > 2 && state.tById[id].neighbors.every((nb) => state.owners[nb] === fi))
@@ -560,11 +663,14 @@
       .filter((id) => state.tById[id].neighbors.some((nb) => state.owners[nb] !== fi));
     if (interior.length && myBorders.length) {
       const from = interior[0];
-      const to = myBorders.find((b) => isConnectedOwned(from, b, fi));
+      const to = myBorders.find((b) => canFortifyOrAirlift(from, b, fi));
       if (to) {
         const amt = state.troops[from] - 1;
         state.troops[from] -= amt;
         state.troops[to] += amt;
+        if (isAirliftPair(from, to, fi)) {
+          logEvent(`${f.name} airlifted ${amt} troop(s): ${state.tById[from].short} → ${state.tById[to].short}.`);
+        }
       }
     }
 
@@ -620,7 +726,7 @@
 
     if (state.phase === "fortify") {
       if (state.owners[id] === state.turnIdx) {
-        if (prevAttackSource && prevAttackSource !== id && state.troops[prevAttackSource] >= 2 && isConnectedOwned(prevAttackSource, id, state.turnIdx)) {
+        if (prevAttackSource && prevAttackSource !== id && state.troops[prevAttackSource] >= 2 && canFortifyOrAirlift(prevAttackSource, id, state.turnIdx)) {
           state.selectedId = prevAttackSource;
           state.targetId = id;
         } else {
@@ -644,14 +750,22 @@
 
     // Update tiles
     const validTargets = new Set();
+    const airliftTargets = new Set();
+    const claimTargets = new Set();
     if (state.phase === "attack" && state.selectedId && state.owners[state.selectedId] === state.turnIdx && state.troops[state.selectedId] >= 2) {
       state.tById[state.selectedId].neighbors.forEach((nb) => {
-        if (state.owners[nb] !== state.turnIdx) validTargets.add(nb);
+        if (state.owners[nb] === undefined) {
+          claimTargets.add(nb);
+          validTargets.add(nb);
+        } else if (state.owners[nb] !== state.turnIdx) {
+          validTargets.add(nb);
+        }
       });
     } else if (state.phase === "fortify" && state.selectedId && state.owners[state.selectedId] === state.turnIdx && state.troops[state.selectedId] >= 2) {
       state.map.territories.forEach((t) => {
-        if (t.id !== state.selectedId && state.owners[t.id] === state.turnIdx && isConnectedOwned(state.selectedId, t.id, state.turnIdx)) {
+        if (t.id !== state.selectedId && state.owners[t.id] === state.turnIdx && canFortifyOrAirlift(state.selectedId, t.id, state.turnIdx)) {
           validTargets.add(t.id);
+          if (isAirliftPair(state.selectedId, t.id, state.turnIdx)) airliftTargets.add(t.id);
         }
       });
     }
@@ -659,10 +773,17 @@
     document.querySelectorAll(".tile-poly").forEach((el) => {
       const id = el.dataset.id;
       const fi = state.owners[id];
-      const fill = fi !== undefined ? state.factions[fi].color : state.rById[state.tById[id].region].color;
-      el.setAttribute("fill", fill);
+      const isNeutral = fi === undefined;
+      el.classList.toggle("is-neutral", isNeutral);
+      if (isNeutral) {
+        el.removeAttribute("fill");
+      } else {
+        el.setAttribute("fill", state.factions[fi].color);
+      }
       el.classList.toggle("is-selected", id === state.selectedId || id === state.targetId);
-      el.classList.toggle("is-target", validTargets.has(id) && id !== state.targetId);
+      el.classList.toggle("is-claimable", claimTargets.has(id) && id !== state.targetId);
+      el.classList.toggle("is-airlift", airliftTargets.has(id) && id !== state.targetId);
+      el.classList.toggle("is-target", validTargets.has(id) && !claimTargets.has(id) && !airliftTargets.has(id) && id !== state.targetId);
       el.classList.toggle("is-dim", validTargets.size > 0 && id !== state.selectedId && id !== state.targetId && !validTargets.has(id));
     });
 
@@ -671,8 +792,10 @@
       const fi = state.owners[id];
       const c = g.querySelector(".badge-circle");
       const txt = g.querySelector(".badge-count");
-      c.setAttribute("fill", fi !== undefined ? state.factions[fi].color : "#334155");
-      txt.textContent = state.troops[id] !== undefined ? state.troops[id] : "·";
+      const isNeutral = fi === undefined;
+      c.classList.toggle("is-neutral", isNeutral);
+      c.setAttribute("fill", isNeutral ? "var(--neutral-badge)" : state.factions[fi].color);
+      txt.textContent = isNeutral ? "·" : (state.troops[id] ?? 0);
     });
 
     // Status ribbon
@@ -734,7 +857,8 @@
     }
 
     if (state.phase === "attack") {
-      $("action-title").textContent = "Attack";
+      const targetIsUnclaimed = Boolean(state.targetId && state.owners[state.targetId] === undefined);
+      $("action-title").textContent = targetIsUnclaimed ? "Expand" : "Attack / Expand";
       $("action-counter").textContent = state.capturedThisTurn ? "Card earned!" : "";
       $("attack-controls").classList.remove("hidden");
       const canAct = Boolean(
@@ -744,16 +868,26 @@
         state.troops[state.selectedId] >= 2
       );
       $("btn-roll").disabled = !canAct;
-      $("btn-blitz").disabled = !canAct;
+      $("btn-roll").textContent = targetIsUnclaimed ? "Claim Free" : "Roll Dice";
+      $("btn-roll").classList.toggle("btn-claim", targetIsUnclaimed);
+      $("btn-roll").classList.toggle("btn-primary", !targetIsUnclaimed);
+      $("btn-blitz").classList.toggle("hidden", targetIsUnclaimed);
+      $("btn-blitz").disabled = !canAct || targetIsUnclaimed;
       if (canAct) {
         const a = state.tById[state.selectedId];
         const b = state.tById[state.targetId];
-        $("action-prompt").textContent = "Roll once or Auto-Blitz to capture.";
-        $("combat-preview").innerHTML =
-          `<strong>${a.name}</strong> (${state.troops[a.id]}) → <strong>${b.name}</strong> (${state.troops[b.id]})`;
+        if (targetIsUnclaimed) {
+          $("action-prompt").textContent = "Empty territory — claim immediately with no dice.";
+          $("combat-preview").innerHTML =
+            `<strong>${a.name}</strong> (${state.troops[a.id]}) → <strong>${b.name}</strong> (Unclaimed)`;
+        } else {
+          $("action-prompt").textContent = "Roll once or Auto-Blitz to capture.";
+          $("combat-preview").innerHTML =
+            `<strong>${a.name}</strong> (${state.troops[a.id]}) → <strong>${b.name}</strong> (${state.troops[b.id]})`;
+        }
       } else {
-        $("action-prompt").textContent = "Tap one of your tiles (2+ troops), then tap a highlighted neighbor.";
-        $("combat-preview").textContent = "No attack selected.";
+        $("action-prompt").textContent = "Tap one of your tiles (2+ troops), then tap an unclaimed (green) or enemy (gold) neighbor.";
+        $("combat-preview").textContent = "No target selected.";
       }
       return;
     }
@@ -773,18 +907,22 @@
     }
 
     if (state.phase === "fortify") {
-      $("action-title").textContent = "Fortify";
-      $("action-counter").textContent = "Optional";
-      $("action-prompt").textContent = "Tap a source tile (2+), then a connected owned destination.";
-      $("fortify-controls").classList.remove("hidden");
       const valid = Boolean(
         state.selectedId && state.targetId &&
         state.owners[state.selectedId] === state.turnIdx &&
         state.owners[state.targetId] === state.turnIdx &&
         state.troops[state.selectedId] >= 2 &&
-        isConnectedOwned(state.selectedId, state.targetId, state.turnIdx)
+        canFortifyOrAirlift(state.selectedId, state.targetId, state.turnIdx)
       );
+      const isAir = valid && isAirliftPair(state.selectedId, state.targetId, state.turnIdx);
+      $("action-title").textContent = isAir ? "✈ Airlift" : "Fortify";
+      $("action-counter").textContent = "Optional";
+      $("action-prompt").textContent = isAir
+        ? "Move troops by air between any two owned airports."
+        : "Tap a source tile (2+), then a connected tile or owned ✈ airport.";
+      $("fortify-controls").classList.remove("hidden");
       $("btn-fortify-confirm").disabled = !valid;
+      $("btn-fortify-confirm").textContent = isAir ? "Airlift" : "Fortify";
       const sl = $("fortify-slider");
       if (valid) {
         const max = state.troops[state.selectedId] - 1;
@@ -823,11 +961,16 @@
     } else {
       badge.classList.add("hidden");
     }
+    const features = [];
+    if (t.govCore) features.push(`★ ${t.govLabel} (+2 start)`);
+    if (t.capital) features.push(`◆ ${t.capital} (+2/turn)`);
+    if (t.airport) features.push("✈ Airport Hub (airlift)");
     $("insp-body").innerHTML = `
       <dl class="insp-kv">
         <dt>Region</dt><dd>${r.name} (+${r.bonus})</dd>
-        <dt>Owner</dt><dd>${owner ? `<span class="swatch" style="background:${owner.color};width:10px;height:10px;vertical-align:middle;margin-right:4px"></span>${owner.name}` : "—"}</dd>
-        <dt>Troops</dt><dd class="mono">${state.troops[id] ?? 0}</dd>
+        <dt>Owner</dt><dd>${owner ? `<span class="swatch" style="background:${owner.color};width:10px;height:10px;vertical-align:middle;margin-right:4px"></span>${owner.name}` : "Unclaimed"}</dd>
+        <dt>Troops</dt><dd class="mono">${owner ? (state.troops[id] ?? 0) : "—"}</dd>
+        ${features.length ? `<dt>Special</dt><dd class="small">${features.join(" · ")}</dd>` : ""}
         <dt>Borders</dt><dd class="small">${t.neighbors.map((n) => state.tById[n].short).join(", ")}</dd>
       </dl>
     `;
@@ -897,6 +1040,13 @@
       });
     });
 
+    document.querySelectorAll("#opening-mode-btns button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.openingMode = btn.dataset.mode;
+        renderSetupSlots();
+      });
+    });
+
     $("btn-start-game").addEventListener("click", startNewGame);
     $("btn-new").addEventListener("click", () => {
       renderSetupSlots();
@@ -940,9 +1090,21 @@
       render();
     });
 
-    // Attack buttons
+    // Attack / Claim Free button
     $("btn-roll").addEventListener("click", () => {
       if (!state.selectedId || !state.targetId) return;
+      // Unclaimed territory: free claim with no dice!
+      if (state.owners[state.targetId] === undefined) {
+        state.owners[state.targetId] = state.turnIdx;
+        state.troops[state.targetId] = 0;
+        state.capturedThisTurn = true;
+        logEvent(`${state.factions[state.turnIdx].name} claimed ${state.tById[state.targetId].name}!`);
+        state.pendingMove = { from: state.selectedId, to: state.targetId, min: 1, max: state.troops[state.selectedId] - 1 };
+        state.phase = "move";
+        $("move-slider").value = state.pendingMove.max;
+        render();
+        return;
+      }
       const res = resolveRoll(state.selectedId, state.targetId);
       if (state.phase === "gameover") return;
       if (res && res.conquered) {
@@ -1013,9 +1175,11 @@
     $("btn-fortify-confirm").addEventListener("click", () => {
       if (!state.selectedId || !state.targetId) return;
       const amt = Number($("fortify-slider").value);
+      const isAir = isAirliftPair(state.selectedId, state.targetId, state.turnIdx);
       state.troops[state.selectedId] -= amt;
       state.troops[state.targetId] += amt;
-      logEvent(`${state.factions[state.turnIdx].name} fortified ${amt} troop(s): ${state.tById[state.selectedId].short} → ${state.tById[state.targetId].short}.`);
+      const verb = isAir ? "airlifted" : "fortified";
+      logEvent(`${state.factions[state.turnIdx].name} ${verb} ${amt} troop(s): ${state.tById[state.selectedId].short} → ${state.tById[state.targetId].short}.`);
       endTurn();
     });
     $("btn-end-turn").addEventListener("click", endTurn);

@@ -68,9 +68,10 @@
         </div>
 
         <div class="map-legend">
-          <span><b class="legend-star">★</b> Gov Core Site (+2 start)</span>
-          <span><b class="legend-dot">◆</b> Capital (landmark)</span>
-          <span><b class="legend-link">—</b> Bridge / Corridor</span>
+          <span><b class="legend-star">★</b> Gov Core (+2 start)</span>
+          <span><b class="legend-dot">◆</b> Capital (+2/turn)</span>
+          <span><b class="legend-air">✈</b> Airport (airlift)</span>
+          <span><b class="legend-link">—</b> Bridge</span>
         </div>
       </div>
     </section>
@@ -190,6 +191,14 @@
           </div>
         </div>
 
+        <div class="setup-row">
+          <label for="setup-mode"><strong>Opening Mode</strong></label>
+          <div class="seg-btns" id="opening-mode-btns">
+            <button type="button" data-mode="frontier" class="btn btn-sm active">Empty Frontier</button>
+            <button type="button" data-mode="full" class="btn btn-sm">Classic Full Map</button>
+          </div>
+        </div>
+
         <div class="gov-summary" id="gov-summary"></div>
 
         <div class="setup-slots" id="setup-slots"></div>
@@ -209,8 +218,14 @@
         <button id="btn-close-rules" class="btn btn-icon btn-sm" type="button" aria-label="Close rules">✕</button>
       </div>
       <div class="modal-scroll prose">
+        <h3>Opening Modes</h3>
+        <ul>
+          <li><strong>Empty Frontier (default):</strong> Most of the map starts <em>unclaimed</em>. The <strong>Federal Government</strong> holds its 6 fixed core sites; each Rebel faction starts with 1 major Capital stronghold (5 troops). Stepping into an adjacent unclaimed tile claims it automatically with <strong>no dice</strong> — turning the opening into a fast land grab for Capitals and regions!</li>
+          <li><strong>Classic Full Map:</strong> All 60 tiles are assigned at Turn 1, with the Government scaled evenly across the map.</li>
+        </ul>
+
         <h3>Federal Government Scaling</h3>
-        <p>Every campaign includes the <strong>Federal Government</strong>. Its starting territory count scales with total factions across the 60-tile map (2P: 30, 3P: 20, 4P: 15, 5P: 12, 6P: 10), expanding outward from its <strong>6 fixed core sites</strong>:</p>
+        <p>Every campaign includes the <strong>Federal Government</strong>, always holding its <strong>6 fixed core sites</strong> with a <strong>+2 garrison bonus</strong>:</p>
         <ul>
           <li><strong>D.C. &amp; Northern VA</strong> (Pentagon / Capitol)</li>
           <li><strong>Virginia &amp; Hampton Roads</strong> (Norfolk Naval Base)</li>
@@ -219,20 +234,26 @@
           <li><strong>Colorado Front Range</strong> (NORAD / Cheyenne Mountain)</li>
           <li><strong>Space Coast</strong> (Cape Canaveral)</li>
         </ul>
-        <p>Each core site begins with a <strong>+2 garrison bonus</strong>.</p>
+        <p>In <strong>Empty Frontier</strong>, the Government gets stronger starting garrisons in smaller games (5 troops each in 2P, 4 in 3P–6P). In <strong>Classic Full Map</strong>, its territory count scales with total factions (2P: 30, 3P: 20, 4P: 15, 5P: 12, 6P: 10).</p>
 
-        <h3>Turn Structure (Classic Risk)</h3>
+        <h3>Capitals &amp; Airports</h3>
+        <ul>
+          <li><strong>◆ Capitals (+2 troops/turn):</strong> NYC, Chicago, Los Angeles, Austin, Washington D.C., Seattle, and Miami each grant <strong>+2 bonus troops</strong> during Reinforce.</li>
+          <li><strong>✈ Airports (Airlift):</strong> 9 major hub tiles (NYC, Chicago, LA, Atlanta, DFW, Seattle, Miami, NORAD, DC). During Fortify, you can move troops between <strong>any two owned airports</strong> even if they aren't connected by land!</li>
+        </ul>
+
+        <h3>Turn Structure</h3>
         <ol>
-          <li><strong>Reinforce:</strong> Receive <code>max(3, floor(territories ÷ 3))</code> plus bonuses for every complete region you control. Trade in sets of 3 command cards (3 matching or 1 of each type: Infantry, Armor, Air) for escalating bonuses (4, 6, 8, 10, 12, 15, +5 each set). Forced trade at 5 cards.</li>
-          <li><strong>Attack:</strong> Choose an owned territory with 2+ troops and an adjacent enemy tile. Attacker rolls up to 3 dice; defender rolls up to 2. Highest pairs compare; ties favor the defender. Use <strong>Auto-Blitz</strong> to resolve quickly. Capture a tile to move troops in and earn 1 card at the end of your turn.</li>
-          <li><strong>Fortify:</strong> Optionally move troops once between two owned territories connected by a path of owned tiles.</li>
+          <li><strong>Reinforce:</strong> Receive <code>max(3, floor(territories ÷ 3))</code> plus <strong>+2 per Capital</strong> and full Region bonuses. Trade in sets of 3 command cards (4, 6, 8, 10, 12, 15, +5 each set). Forced trade at 5 cards.</li>
+          <li><strong>Expand / Attack:</strong> Tap an owned tile (2+ troops), then tap an adjacent <strong>unclaimed tile to claim it free</strong> (no dice) or an <strong>enemy tile to fight</strong> (up to 3 vs 2 dice, ties favor defender). Earn 1 command card at end of turn if you claim or capture ≥1 tile.</li>
+          <li><strong>Fortify / Airlift:</strong> Optionally move troops once between connected owned tiles — or between any two owned ✈ Airport hubs.</li>
         </ol>
 
         <h3>Victory</h3>
-        <p>Eliminate all rival factions and control all 60 territories.</p>
+        <p>Eliminate all rival factions to win the campaign.</p>
 
         <h3>Planned Optional Modules (from design notes)</h3>
-        <p class="muted small">Not active in v1 — noted here so rules stay clear: Capital bonuses (NYC, Chicago, Los Angeles, Austin, DC, Seattle, Miami — marked with ◆ landmarks), Urban Warfare (+1 defense in major cities), Airports (airlift), Alliance System, and Limited Resources.</p>
+        <p class="muted small">Not active yet: Urban Warfare (+1 defense in major cities), Alliance System (temporary truces), and Limited Resources (oil/supply caps).</p>
       </div>
     </div>
   </div>
