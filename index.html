@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>US Civil War Risk — 60-Territory Command Map</title>
+  <meta name="description" content="A 60-territory, 9-region modern US Civil War Risk board game with Federal Government scaling, fixed key sites, pass-and-play, and AI opponents." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">★</div>
+      <div>
+        <h1>US Civil War Risk</h1>
+        <p class="subtitle">60 Territories · 9 Regions · Federal Scaling</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button id="btn-regions" class="btn btn-ghost" type="button">Regions</button>
+      <button id="btn-rules" class="btn btn-ghost" type="button">Rules</button>
+      <button id="btn-new" class="btn btn-ghost" type="button">New Game</button>
+      <button id="btn-theme" class="btn btn-icon" type="button" aria-label="Toggle light or dark mode" title="Toggle light / dark mode">◐</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="map-stage" aria-label="Game map">
+      <div class="status-ribbon" id="status-ribbon">
+        <div class="turn-pill" id="turn-pill">
+          <span class="swatch" id="turn-swatch"></span>
+          <strong id="turn-player">—</strong>
+          <span class="phase-badge" id="phase-badge">SETUP</span>
+        </div>
+        <div class="ribbon-stats">
+          <span id="stat-turn">Turn 1</span>
+          <span class="sep">·</span>
+          <span id="stat-reinforce">0 to place</span>
+        </div>
+      </div>
+
+      <div class="map-wrap" id="map-wrap">
+        <svg id="map-svg" viewBox="0 0 1000 620" role="img" aria-label="United States Civil War Risk tactical map">
+          <defs>
+            <clipPath id="us-clip">
+              <path id="us-clip-path" d="" />
+            </clipPath>
+            <filter id="drop-shadow" x="-5%" y="-5%" width="110%" height="110%">
+              <feDropShadow dx="0" dy="4" stdDeviation="6" flood-opacity="0.22" />
+            </filter>
+          </defs>
+          <g id="map-viewport">
+            <path id="us-shadow" class="us-shadow" d="" filter="url(#drop-shadow)" />
+            <g id="layer-cells" clip-path="url(#us-clip)"></g>
+            <g id="layer-links"></g>
+            <path id="us-outline" class="us-outline" d="" />
+            <g id="layer-badges"></g>
+          </g>
+        </svg>
+
+        <div class="map-controls" aria-label="Map zoom controls">
+          <button id="zoom-in" class="btn btn-icon btn-sm" type="button" title="Zoom in">+</button>
+          <button id="zoom-out" class="btn btn-icon btn-sm" type="button" title="Zoom out">−</button>
+          <button id="zoom-reset" class="btn btn-icon btn-sm" type="button" title="Reset view">⌖</button>
+        </div>
+
+        <div class="map-legend">
+          <span><b class="legend-star">★</b> Gov Core Site (+2 start)</span>
+          <span><b class="legend-dot">◆</b> Capital (landmark)</span>
+          <span><b class="legend-link">—</b> Bridge / Corridor</span>
+        </div>
+      </div>
+    </section>
+
+    <aside class="sidebar" aria-label="Command panel">
+      <!-- Active Action Card -->
+      <div class="card action-card" id="action-card">
+        <div class="card-head">
+          <h2 id="action-title">Ready to Deploy</h2>
+          <span class="mono small" id="action-counter"></span>
+        </div>
+        <p id="action-prompt" class="muted small">Configure factions and start a new game.</p>
+
+        <div id="reinforce-controls" class="control-group hidden">
+          <div class="row-gap">
+            <label for="place-amount" class="small">Deploy:</label>
+            <div class="seg-btns" id="place-presets">
+              <button type="button" data-val="1" class="btn btn-xs active">1</button>
+              <button type="button" data-val="3" class="btn btn-xs">3</button>
+              <button type="button" data-val="5" class="btn btn-xs">5</button>
+              <button type="button" data-val="all" class="btn btn-xs">All</button>
+            </div>
+          </div>
+          <button id="btn-trade-cards" class="btn btn-secondary btn-block hidden" type="button">
+            Trade Card Set (<span id="card-count">0</span>)
+          </button>
+        </div>
+
+        <div id="attack-controls" class="control-group hidden">
+          <div class="combat-preview" id="combat-preview"></div>
+          <div class="row-gap">
+            <button id="btn-roll" class="btn btn-primary" type="button" disabled>Roll Dice</button>
+            <button id="btn-blitz" class="btn btn-danger" type="button" disabled>Auto-Blitz</button>
+          </div>
+          <button id="btn-end-attack" class="btn btn-secondary btn-block" type="button">Finish Attacks → Fortify</button>
+        </div>
+
+        <div id="move-controls" class="control-group hidden">
+          <p class="small" id="move-label">Move troops into captured territory:</p>
+          <div class="slider-row">
+            <input id="move-slider" type="range" min="1" max="1" value="1" />
+            <span id="move-val" class="mono">1</span>
+          </div>
+          <div class="row-gap">
+            <button id="btn-move-min" class="btn btn-xs" type="button">Min</button>
+            <button id="btn-move-half" class="btn btn-xs" type="button">Half</button>
+            <button id="btn-move-max" class="btn btn-xs" type="button">Max</button>
+            <button id="btn-move-confirm" class="btn btn-primary flex-1" type="button">Confirm Move</button>
+          </div>
+        </div>
+
+        <div id="fortify-controls" class="control-group hidden">
+          <div class="slider-row">
+            <input id="fortify-slider" type="range" min="1" max="1" value="1" />
+            <span id="fortify-val" class="mono">1</span>
+          </div>
+          <div class="row-gap">
+            <button id="btn-fortify-confirm" class="btn btn-primary flex-1" type="button" disabled>Fortify</button>
+            <button id="btn-end-turn" class="btn btn-secondary" type="button">End Turn</button>
+          </div>
+        </div>
+
+        <div id="ai-controls" class="control-group hidden">
+          <p class="small muted">AI faction is executing orders…</p>
+        </div>
+
+        <div id="last-roll" class="last-roll hidden"></div>
+      </div>
+
+      <!-- Selected Territory Inspector -->
+      <div class="card" id="inspector-card">
+        <div class="card-head">
+          <h3 id="insp-name">Select a territory</h3>
+          <span class="badge-tag hidden" id="insp-badge"></span>
+        </div>
+        <div class="insp-grid" id="insp-body">
+          <p class="muted small">Tap any tile on the map to inspect its owner, troops, region bonus, and borders.</p>
+        </div>
+      </div>
+
+      <!-- Factions Standings -->
+      <div class="card">
+        <div class="card-head">
+          <h3>Factions</h3>
+          <span class="small muted" id="cards-held-summary"></span>
+        </div>
+        <ul class="faction-list" id="faction-list"></ul>
+      </div>
+
+      <!-- Battle Log -->
+      <div class="card log-card">
+        <div class="card-head">
+          <h3>Command Log</h3>
+          <button id="btn-clear-log" class="btn btn-xs btn-ghost" type="button">Clear</button>
+        </div>
+        <ul class="log-list" id="log-list"></ul>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Setup Modal -->
+  <div class="modal-backdrop" id="setup-modal" role="dialog" aria-modal="true" aria-labelledby="setup-title">
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="setup-title">US Civil War Risk — Setup</h2>
+        <p class="muted small">60 territories across 9 regions. The Federal Government scales with player count and always holds its 6 core sites.</p>
+      </div>
+      <div class="setup-body">
+        <div class="setup-row">
+          <label for="player-count"><strong>Total Factions</strong></label>
+          <div class="seg-btns" id="player-count-btns">
+            <button type="button" data-n="2" class="btn btn-sm">2</button>
+            <button type="button" data-n="3" class="btn btn-sm">3</button>
+            <button type="button" data-n="4" class="btn btn-sm active">4</button>
+            <button type="button" data-n="5" class="btn btn-sm">5</button>
+            <button type="button" data-n="6" class="btn btn-sm">6</button>
+          </div>
+        </div>
+
+        <div class="gov-summary" id="gov-summary"></div>
+
+        <div class="setup-slots" id="setup-slots"></div>
+      </div>
+      <div class="modal-foot">
+        <button id="btn-close-setup" class="btn btn-ghost hidden" type="button">Cancel</button>
+        <button id="btn-start-game" class="btn btn-primary" type="button">Start Campaign</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Rules Modal -->
+  <div class="modal-backdrop hidden" id="rules-modal" role="dialog" aria-modal="true" aria-labelledby="rules-title">
+    <div class="modal modal-wide">
+      <div class="modal-head">
+        <h2 id="rules-title">Rules &amp; Scenario Notes</h2>
+        <button id="btn-close-rules" class="btn btn-icon btn-sm" type="button" aria-label="Close rules">✕</button>
+      </div>
+      <div class="modal-scroll prose">
+        <h3>Federal Government Scaling</h3>
+        <p>Every campaign includes the <strong>Federal Government</strong>. Its starting territory count scales with total factions across the 60-tile map (2P: 30, 3P: 20, 4P: 15, 5P: 12, 6P: 10), expanding outward from its <strong>6 fixed core sites</strong>:</p>
+        <ul>
+          <li><strong>D.C. &amp; Northern VA</strong> (Pentagon / Capitol)</li>
+          <li><strong>Virginia &amp; Hampton Roads</strong> (Norfolk Naval Base)</li>
+          <li><strong>Maryland &amp; Chesapeake</strong> (Ft. Meade)</li>
+          <li><strong>Hudson Valley</strong> (West Point)</li>
+          <li><strong>Colorado Front Range</strong> (NORAD / Cheyenne Mountain)</li>
+          <li><strong>Space Coast</strong> (Cape Canaveral)</li>
+        </ul>
+        <p>Each core site begins with a <strong>+2 garrison bonus</strong>.</p>
+
+        <h3>Turn Structure (Classic Risk)</h3>
+        <ol>
+          <li><strong>Reinforce:</strong> Receive <code>max(3, floor(territories ÷ 3))</code> plus bonuses for every complete region you control. Trade in sets of 3 command cards (3 matching or 1 of each type: Infantry, Armor, Air) for escalating bonuses (4, 6, 8, 10, 12, 15, +5 each set). Forced trade at 5 cards.</li>
+          <li><strong>Attack:</strong> Choose an owned territory with 2+ troops and an adjacent enemy tile. Attacker rolls up to 3 dice; defender rolls up to 2. Highest pairs compare; ties favor the defender. Use <strong>Auto-Blitz</strong> to resolve quickly. Capture a tile to move troops in and earn 1 card at the end of your turn.</li>
+          <li><strong>Fortify:</strong> Optionally move troops once between two owned territories connected by a path of owned tiles.</li>
+        </ol>
+
+        <h3>Victory</h3>
+        <p>Eliminate all rival factions and control all 60 territories.</p>
+
+        <h3>Planned Optional Modules (from design notes)</h3>
+        <p class="muted small">Not active in v1 — noted here so rules stay clear: Capital bonuses (NYC, Chicago, Los Angeles, Austin, DC, Seattle, Miami — marked with ◆ landmarks), Urban Warfare (+1 defense in major cities), Airports (airlift), Alliance System, and Limited Resources.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Regions Modal -->
+  <div class="modal-backdrop hidden" id="regions-modal" role="dialog" aria-modal="true" aria-labelledby="regions-title">
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="regions-title">9 Regions &amp; Bonuses</h2>
+        <button id="btn-close-regions" class="btn btn-icon btn-sm" type="button" aria-label="Close regions">✕</button>
+      </div>
+      <div class="modal-scroll">
+        <ul class="region-list" id="region-list"></ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- Victory Modal -->
+  <div class="modal-backdrop hidden" id="victory-modal" role="dialog" aria-modal="true">
+    <div class="modal modal-center">
+      <h2 id="victory-title">Campaign Complete!</h2>
+      <p id="victory-desc" class="muted"></p>
+      <div class="modal-foot center">
+        <button id="btn-play-again" class="btn btn-primary" type="button">New Campaign</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/app.js"></script>
+</body>
+</html>
