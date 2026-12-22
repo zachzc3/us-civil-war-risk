@@ -27,16 +27,18 @@ US_POLY = [
     (52, 124), (58, 86),
 ]
 
+# Bonuses reflect how hard a region is to hold: how many outside tiles touch it and
+# whether it already contains capitals. Checked with tools/simulate.js.
 REGIONS = [
-    {"id": "NE", "name": "Northeast", "bonus": 5, "color": "#4f6d9a"},
+    {"id": "NE", "name": "Northeast", "bonus": 3, "color": "#4f6d9a"},
     {"id": "MA", "name": "Mid-Atlantic & Capital", "bonus": 5, "color": "#6c7a89"},
     {"id": "DS", "name": "Deep South", "bonus": 5, "color": "#a65e4e"},
     {"id": "FG", "name": "Florida & Gulf", "bonus": 3, "color": "#3d8b8c"},
-    {"id": "MW", "name": "Great Lakes", "bonus": 5, "color": "#5b7c65"},
-    {"id": "PL", "name": "Plains & Heartland", "bonus": 4, "color": "#b08d4b"},
-    {"id": "TX", "name": "Texas & South Central", "bonus": 4, "color": "#9b6b43"},
-    {"id": "MT", "name": "Mountain West", "bonus": 4, "color": "#7d648e"},
-    {"id": "PC", "name": "Pacific & California", "bonus": 5, "color": "#4c84a8"},
+    {"id": "MW", "name": "Great Lakes", "bonus": 7, "color": "#5b7c65"},
+    {"id": "PL", "name": "Plains & Heartland", "bonus": 6, "color": "#b08d4b"},
+    {"id": "TX", "name": "Texas & South Central", "bonus": 5, "color": "#9b6b43"},
+    {"id": "MT", "name": "Mountain West", "bonus": 5, "color": "#7d648e"},
+    {"id": "PC", "name": "Pacific & California", "bonus": 2, "color": "#4c84a8"},
 ]
 
 # Exactly 60 territories: (id, name, short, region, x, y, flags)
@@ -64,7 +66,7 @@ RAW_TERRITORIES = [
     ("NC_W", "Piedmont & Appalachia", "WNC", "DS", 734, 358, {}),
     ("NC_E", "Coastal Carolina", "ENC", "DS", 794, 368, {}),
     ("SC", "South Carolina", "SC", "DS", 764, 404, {}),
-    ("GA_N", "Atlanta & North GA", "ATL", "DS", 698, 406, {"airport": True}),
+    ("GA_N", "Atlanta & North GA", "ATL", "DS", 698, 406, {"capital": "Atlanta", "airport": True}),
     ("GA_S", "Savannah & South GA", "SGA", "DS", 726, 444, {}),
     ("AL", "Alabama", "AL", "DS", 648, 422, {}),
     ("MS", "Mississippi", "MS", "DS", 602, 426, {}),
@@ -121,13 +123,17 @@ RAW_TERRITORIES = [
     ("CA_S", "Los Angeles & SoCal", "LA", "PC", 136, 380, {"capital": "Los Angeles", "airport": True}),
 ]
 
-# Explicit bonus/bridge adjacencies in addition to shared Voronoi borders
-EXTRA_LINKS = [
-    ("MI_U", "MI_L"),      # Mackinac Bridge
-    ("NY_HV", "NYC"),      # Hudson corridor
-    ("NY_HV", "CT"),
-    ("WA_W", "WA_E"),
+# Links between tiles with no usable land border. Each one is drawn on the map.
+# "via" is the curve's control point, which keeps sea routes out over the water.
+SPECIAL_LINKS = [
+    {"a": "MI_U", "b": "MI_L", "kind": "bridge", "via": None},           # Mackinac Bridge
+    {"a": "NJ", "b": "NC_E", "kind": "sea", "via": [925, 330]},          # Atlantic coast
+    {"a": "SC", "b": "FL_SPACE", "kind": "sea", "via": [830, 470]},      # Atlantic coast
 ]
+
+# Tiles are neighbors when at least this much of their shared border is visible
+# inside the US outline: if you can see the border, you can cross it.
+MIN_VISIBLE_BORDER = 3.0
 
 
 def clip_poly_halfplane(poly, ax, ay, bx, by):
@@ -195,25 +201,18 @@ def point_in_poly(x, y, poly):
     return inside
 
 
-def share_edge(poly1, poly2, min_len=4.0):
-    """Return True if two Voronoi polygons share a segment of at least min_len."""
-    def segs(p):
-        return [(p[i], p[(i + 1) % len(p)]) for i in range(len(p))]
-
-    for a1, a2 in segs(poly1):
-        for b1, b2 in segs(poly2):
-            # Check midpoint proximity along collinear opposite segments
-            d1 = math.hypot(a1[0] - b2[0], a1[1] - b2[1])
-            d2 = math.hypot(a2[0] - b1[0], a2[1] - b1[1])
-            if d1 < 2.0 and d2 < 2.0:
-                if math.hypot(a2[0] - a1[0], a2[1] - a1[1]) >= min_len:
-                    return True
-            d3 = math.hypot(a1[0] - b1[0], a1[1] - b1[1])
-            d4 = math.hypot(a2[0] - b2[0], a2[1] - b2[1])
-            if d3 < 2.0 and d4 < 2.0:
-                if math.hypot(a2[0] - a1[0], a2[1] - a1[1]) >= min_len:
-                    return True
-    return False
+def visible_border(poly1, poly2):
+    """Length of the border shared by two Voronoi cells that lies inside US_POLY."""
+    shared = [p for p in poly1 if any(math.dist(p, q) < 0.3 for q in poly2)]
+    if len(shared) < 2:
+        return 0.0
+    (x1, y1), (x2, y2) = shared[0], shared[1]
+    steps = 400
+    inside = sum(
+        point_in_poly(x1 + (x2 - x1) * k / steps, y1 + (y2 - y1) * k / steps, US_POLY)
+        for k in range(steps)
+    )
+    return math.hypot(x2 - x1, y2 - y1) * inside / steps
 
 
 def main():
@@ -239,25 +238,17 @@ def main():
             poly = clip_poly_halfplane(poly, ax, ay, bx, by)
         cells[tid] = poly
 
-    # Build symmetric adjacency graph by sampling shared edges whose midpoint lies inside US_POLY
+    # Neighbors share a visible border; special links are added on top
     adj = {tid: set() for tid in ids}
-    for i in range(len(RAW_TERRITORIES)):
-        id_a = RAW_TERRITORIES[i][0]
-        pa = cells[id_a]
-        for j in range(i + 1, len(RAW_TERRITORIES)):
-            id_b = RAW_TERRITORIES[j][0]
-            pb = cells[id_b]
-            if share_edge(pa, pb, min_len=6.0):
-                # Check if midpoint between the two seeds or shared edge midpoint is inside US_POLY
-                mx = (RAW_TERRITORIES[i][4] + RAW_TERRITORIES[j][4]) * 0.5
-                my = (RAW_TERRITORIES[i][5] + RAW_TERRITORIES[j][5]) * 0.5
-                if point_in_poly(mx, my, US_POLY):
-                    adj[id_a].add(id_b)
-                    adj[id_b].add(id_a)
+    for i, id_a in enumerate(ids):
+        for id_b in ids[i + 1:]:
+            if visible_border(cells[id_a], cells[id_b]) >= MIN_VISIBLE_BORDER:
+                adj[id_a].add(id_b)
+                adj[id_b].add(id_a)
 
-    for a, b in EXTRA_LINKS:
-        adj[a].add(b)
-        adj[b].add(a)
+    for link in SPECIAL_LINKS:
+        adj[link["a"]].add(link["b"])
+        adj[link["b"]].add(link["a"])
 
     # Verify full graph connectivity using BFS
     seen = set()
@@ -297,6 +288,7 @@ def main():
         "viewBox": [1000, 620],
         "usOutline": US_POLY,
         "regions": REGIONS,
+        "links": SPECIAL_LINKS,
         "territories": territories,
     }
     dest = Path(__file__).resolve().parent.parent / "data" / "map.json"

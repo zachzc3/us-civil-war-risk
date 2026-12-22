@@ -382,6 +382,7 @@ code {
 }
 
 .bridge-link {
+  fill: none;
   stroke: var(--link-stroke);
   stroke-width: 2;
   stroke-dasharray: 4 3;
@@ -785,6 +786,12 @@ code {
   border-radius: 6px;
   padding: 5px 8px;
   font-size: 0.85rem;
+}
+
+.slot-home {
+  grid-column: 2 / -1;
+  font-size: 0.76rem;
+  color: var(--muted);
 }
 
 .slot-row select {

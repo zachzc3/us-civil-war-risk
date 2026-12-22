@@ -3,17 +3,34 @@
 
   const FACTION_PRESETS = [
     { id: "gov", name: "Federal Government", color: "#1d4e89", ctrl: "human", isGov: true },
-    { id: "f1", name: "Heartland Coalition", color: "#b23a3a", ctrl: "ai" },
-    { id: "f2", name: "Pacific Republic", color: "#2d7d63", ctrl: "ai" },
-    { id: "f3", name: "Lone Star Alliance", color: "#c47427", ctrl: "ai" },
-    { id: "f4", name: "Northern Union", color: "#6c4b9e", ctrl: "ai" },
-    { id: "f5", name: "Southern Compact", color: "#8c5243", ctrl: "ai" },
+    { id: "f1", name: "Heartland Coalition", color: "#b23a3a", ctrl: "ai", home: "IL_CHI", outposts: ["IN", "WI", "IL_S", "IA", "MI_L", "MO", "MN", "OH_N", "OH_S"] },
+    { id: "f2", name: "Pacific Republic", color: "#2d7d63", ctrl: "ai", home: "CA_S", outposts: ["CA_BAY", "NV", "CA_N", "AZ", "OR", "UT"] },
+    { id: "f3", name: "Lone Star Alliance", color: "#c47427", ctrl: "ai", home: "TX_C", outposts: ["TX_N", "TX_G", "TX_W", "OK", "AR", "LA"] },
+    { id: "f4", name: "Northern Union", color: "#6c4b9e", ctrl: "ai", home: "NYC", outposts: ["CT", "NJ", "MA_RI", "PA_E", "VT_NH", "NY_UP"] },
+    { id: "f5", name: "Southern Compact", color: "#8c5243", ctrl: "ai", home: "GA_N", outposts: ["GA_S", "AL", "SC", "MS", "NC_W", "KY_TN"] },
   ];
 
   const CARD_TYPES = ["Infantry", "Armor", "Air"];
   const TRADE_VALUES = [4, 6, 8, 10, 12, 15];
-  const REBEL_CAPITALS = ["TX_C", "CA_S", "IL_CHI", "NYC", "WA_W"];
   const CAPITAL_BONUS = 2;
+  const CLAIMS_PER_TURN = 3;
+  const OUTPOST_TROOPS = 2;
+  const SAVE_KEY = "ucwr-save";
+
+  // Starting strength by number of factions, tuned with tools/simulate.js.
+  // frontier: gov = troops on each core site; rebels = home troops and number of outposts for each
+  //           rebel, in preset order. Exposed homes (Chicago) start bigger than sheltered ones (LA).
+  // full: rebelExtra = extra starting troops for each rebel.
+  const BALANCE = {
+    frontier: {
+      2: { gov: 3, rebels: [{ home: 9, outposts: 5 }] },
+      3: { gov: 4, rebels: [{ home: 13, outposts: 9 }, { home: 3, outposts: 0 }] },
+      4: { gov: 3, rebels: [{ home: 9, outposts: 5 }, { home: 3, outposts: 0 }, { home: 8, outposts: 4 }] },
+      5: { gov: 3, rebels: [{ home: 9, outposts: 5 }, { home: 3, outposts: 0 }, { home: 7, outposts: 4 }, { home: 6, outposts: 2 }] },
+      6: { gov: 4, rebels: [{ home: 11, outposts: 6 }, { home: 3, outposts: 0 }, { home: 8, outposts: 5 }, { home: 5, outposts: 1 }, { home: 9, outposts: 5 }] },
+    },
+    full: { 2: 26, 3: 16, 4: 4, 5: 3, 6: 6 },
+  };
 
   const state = {
     map: null,
@@ -33,7 +50,9 @@
     targetId: null,
     pendingMove: null, // { from, to, min, max }
     capturedThisTurn: false,
+    claimsThisTurn: 0,
     setsTraded: 0,
+    log: [],
     zoom: 1,
     panX: 0,
     panY: 0,
@@ -88,18 +107,15 @@
     linksLayer.innerHTML = "";
     badgesLayer.innerHTML = "";
 
-    // Bridge/corridor dashed lines for special non-touching links
-    const bridges = [["MI_U", "MI_L"]];
-    bridges.forEach(([a, b]) => {
+    // Dashed lines for bridges and sea routes between tiles with no land border
+    (state.map.links || []).forEach(({ a, b, kind, via }) => {
       const ta = state.tById[a];
       const tb = state.tById[b];
       if (!ta || !tb) return;
-      const line = document.createElementNS(ns, "line");
-      line.setAttribute("x1", ta.x);
-      line.setAttribute("y1", ta.y);
-      line.setAttribute("x2", tb.x);
-      line.setAttribute("y2", tb.y);
-      line.setAttribute("class", "bridge-link");
+      const line = document.createElementNS(ns, "path");
+      const mid = via || [(ta.x + tb.x) / 2, (ta.y + tb.y) / 2];
+      line.setAttribute("d", `M${ta.x},${ta.y}Q${mid[0]},${mid[1]} ${tb.x},${tb.y}`);
+      line.setAttribute("class", `bridge-link is-${kind}`);
       linksLayer.appendChild(line);
     });
 
@@ -171,6 +187,8 @@
     const z = state.zoom;
     const cx = 500;
     const cy = 310;
+    // When zoomed in, a finger drag pans the map instead of scrolling the page
+    $("map-svg").style.touchAction = z > 1 ? "none" : "";
     $("map-viewport").setAttribute(
       "transform",
       `translate(${cx + tx},${cy + ty}) scale(${z}) translate(${-cx},${-cy})`
@@ -198,20 +216,40 @@
     let dragging = false;
     let startX = 0;
     let startY = 0;
+    let startPanX = 0;
+    let startPanY = 0;
+    let moved = false;
     const svg = $("map-svg");
     svg.addEventListener("pointerdown", (e) => {
+      moved = false;
       if (state.zoom <= 1) return;
       dragging = true;
-      startX = e.clientX - state.panX;
-      startY = e.clientY - state.panY;
+      startX = e.clientX;
+      startY = e.clientY;
+      startPanX = state.panX;
+      startPanY = state.panY;
     });
     window.addEventListener("pointermove", (e) => {
       if (!dragging) return;
-      state.panX = Math.max(-420, Math.min(420, e.clientX - startX));
-      state.panY = Math.max(-260, Math.min(260, e.clientY - startY));
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) < 6) return;
+      moved = true;
+      const unitsPerPx = 1000 / svg.getBoundingClientRect().width;
+      const limX = 500 * (state.zoom - 1);
+      const limY = 310 * (state.zoom - 1);
+      state.panX = Math.max(-limX, Math.min(limX, startPanX + dx * unitsPerPx));
+      state.panY = Math.max(-limY, Math.min(limY, startPanY + dy * unitsPerPx));
       applyViewport();
     });
     window.addEventListener("pointerup", () => { dragging = false; });
+    window.addEventListener("pointercancel", () => { dragging = false; });
+    // The click that ends a drag must not place troops or pick a target
+    svg.addEventListener("click", (e) => {
+      if (!moved) return;
+      moved = false;
+      e.stopPropagation();
+    }, true);
   }
 
   // ---------- Setup ----------
@@ -224,17 +262,18 @@
     const govShare = getGovShare(n);
     const rem = 60 % n;
     if (state.openingMode === "frontier") {
-      const govTroops = n === 2 ? 5 : 4;
+      const { gov: govTroops, rebels } = BALANCE.frontier[n];
       $("gov-summary").innerHTML =
         `<strong>Empty Frontier (${n} factions):</strong> ` +
         `Federal Government starts with its <strong>6 fixed core sites</strong> (${govTroops} troops each). ` +
-        `Each Rebel faction starts with <strong>1 Capital stronghold</strong> (5 troops). ` +
-        `All other tiles start <strong>unclaimed</strong> — march in to claim free!`;
+        `Rebels start with a <strong>Capital</strong>, plus <strong>outposts</strong> (${OUTPOST_TROOPS} troops each) if their home is hard to defend. ` +
+        `All other tiles start <strong>unclaimed</strong> — claim up to ${CLAIMS_PER_TURN} a turn, no dice.`;
     } else {
       $("gov-summary").innerHTML =
         `<strong>Classic Full Map (${n} factions):</strong> ` +
         `Federal Government starts with <strong>${govShare + (rem > 0 ? 1 : 0)} territories</strong> ` +
-        `(always including <em>D.C./NoVA, Virginia, Maryland, West Point, Colorado/NORAD, and Cape Canaveral</em>, each with <strong>+2 bonus garrison</strong>).`;
+        `(always including <em>D.C./NoVA, Virginia, Maryland, West Point, Colorado/NORAD, and Cape Canaveral</em>, each with <strong>+2 bonus garrison</strong>).` +
+        (BALANCE.full[n] ? ` Each Rebel faction gets <strong>+${BALANCE.full[n]} extra troops</strong> to offset the Government's connected territory.` : "");
     }
 
     const container = $("setup-slots");
@@ -242,17 +281,18 @@
     for (let i = 0; i < n; i++) {
       const p = FACTION_PRESETS[i];
       const homeLabel = state.openingMode === "frontier" && i > 0
-        ? ` · ${state.tById[REBEL_CAPITALS[i - 1]]?.short || ""}`
+        ? `${state.tById[p.home].capital}: ${BALANCE.frontier[n].rebels[i - 1].home} troops, ${BALANCE.frontier[n].rebels[i - 1].outposts} outposts`
         : "";
       const row = document.createElement("div");
       row.className = "slot-row";
       row.innerHTML = `
         <span class="swatch" style="background:${p.color}"></span>
-        <input type="text" data-idx="${i}" value="${p.name}" maxlength="26" ${i === 0 ? "aria-label='Government name'" : ""} title="${p.name}${homeLabel}" />
+        <input type="text" data-idx="${i}" value="${p.name}" maxlength="26" aria-label="Name for ${p.name}" />
         <select data-idx="${i}" aria-label="Control type for ${p.name}">
           <option value="human" ${p.ctrl === "human" ? "selected" : ""}>Human</option>
           <option value="ai" ${p.ctrl === "ai" ? "selected" : ""}>AI</option>
         </select>
+        ${homeLabel ? `<span class="slot-home">${homeLabel}</span>` : ""}
       `;
       container.appendChild(row);
     }
@@ -293,6 +333,8 @@
     state.owners = {};
     state.troops = {};
     state.setsTraded = 0;
+    state.log = [];
+    state.phase = "setup";
     state.turnIdx = 0;
     state.turnNum = 1;
     state.selectedId = null;
@@ -306,17 +348,19 @@
 
     if (state.openingMode === "frontier") {
       // Mostly empty map: Gov holds its 6 core sites; each Rebel holds 1 Capital stronghold.
-      const govTroops = n === 2 ? 5 : 4;
+      const { gov: govTroops, rebels } = BALANCE.frontier[n];
       govCores.forEach((id) => {
         state.owners[id] = 0;
         state.troops[id] = govTroops;
       });
       for (let i = 1; i < n; i++) {
-        const capId = REBEL_CAPITALS[i - 1];
-        if (capId && state.owners[capId] === undefined) {
-          state.owners[capId] = i;
-          state.troops[capId] = 5;
-        }
+        const capId = FACTION_PRESETS[i].home;
+        state.owners[capId] = i;
+        state.troops[capId] = rebels[i - 1].home;
+        FACTION_PRESETS[i].outposts.slice(0, rebels[i - 1].outposts).forEach((id) => {
+          state.owners[id] = i;
+          state.troops[id] = OUTPOST_TROOPS;
+        });
       }
       state.map.territories.forEach((t) => {
         if (state.owners[t.id] === undefined) {
@@ -329,7 +373,7 @@
       $("btn-close-setup").classList.remove("hidden");
 
       const unclaimed = state.map.territories.filter((t) => state.owners[t.id] === undefined).length;
-      logEvent(`Empty Frontier started (${n} factions): Gov holds 6 core sites, Rebels hold Capital strongholds, ${unclaimed} tiles unclaimed.`);
+      logEvent(`Empty Frontier started (${n} factions): Gov holds 6 core sites, Rebels hold their Capitals and outposts, ${unclaimed} tiles unclaimed.`);
       beginTurn();
       return;
     }
@@ -369,7 +413,8 @@
     const bonusPool = Math.max(4, Math.floor(18 / n));
     state.factions.forEach((_, fi) => {
       const owned = getOwned(fi);
-      for (let k = 0; k < bonusPool; k++) {
+      const extra = fi === 0 ? 0 : BALANCE.full[n];
+      for (let k = 0; k < bonusPool + extra; k++) {
         const pick = owned[Math.floor(Math.random() * owned.length)];
         state.troops[pick] += 1;
       }
@@ -522,6 +567,7 @@
         state.troops[toId] = Math.min(atkMax, state.troops[fromId] - 1) || 1;
         state.troops[fromId] -= state.troops[toId];
         state.phase = "gameover";
+        clearSave();
         showVictory(alive[0]);
         render();
         return { conquered: true, minMove: 0 };
@@ -546,6 +592,7 @@
     state.targetId = null;
     state.pendingMove = null;
     state.capturedThisTurn = false;
+    state.claimsThisTurn = 0;
     state.lastRoll = null;
 
     logEvent(`— Turn ${state.turnNum}: ${f.name} (+${r.total}: ${r.base} base, +${r.capBonus} capitals, +${r.regBonus} regions).`);
@@ -573,6 +620,36 @@
   }
 
   // ---------- AI ----------
+  // Share of a tile's region that fi would hold after taking that tile (1 = region complete)
+  function regionShareWith(fi, id) {
+    const tiles = state.map.territories.filter((t) => t.region === state.tById[id].region);
+    return tiles.filter((t) => t.id === id || state.owners[t.id] === fi).length / tiles.length;
+  }
+
+  // The faction with the most territory, if it is clearly ahead of an even split
+  function getLeader() {
+    const counts = state.factions.map((_, i) => getOwned(i).length);
+    const alive = state.factions.filter((f) => !f.eliminated).length;
+    const top = Math.max(...counts);
+    return top > (1.15 * counts.reduce((a, b) => a + b, 0)) / alive ? counts.indexOf(top) : -1;
+  }
+
+  // How much the AI wants an enemy tile, before considering the odds
+  function targetValue(fi, id, leader) {
+    const t = state.tById[id];
+    const owner = state.owners[id];
+    const share = regionShareWith(fi, id);
+    // AIs gang up on a runaway leader early on; this fades after round 12 so games can finish
+    const leaderPull = owner === leader ? Math.max(0, 14 - Math.max(0, state.turnNum - 12) * 2) : 0;
+    const breaksRegion = state.map.territories.every((x) => x.region !== t.region || state.owners[x.id] === owner);
+    return share * 4 + (share === 1 ? 4 : 0) + (breaksRegion ? 4 : 0) +
+      (t.capital ? 2 : 0) + leaderPull;
+  }
+
+  function isEnemyTile(fi, id) {
+    return state.owners[id] !== undefined && state.owners[id] !== fi;
+  }
+
   function runAiTurn() {
     if (state.phase === "gameover") return;
     const fi = state.turnIdx;
@@ -583,10 +660,25 @@
       tradeCards(fi);
     }
 
-    // 2. Reinforce border tiles (favor Gov core sites & weakest borders)
+    // 2. Reinforce: mass about two thirds on the most promising front, then shore up
+    //    the weakest borders (Gov favors its core sites)
+    const leader = getLeader();
     const owned = getOwned(fi);
     const borders = owned.filter((id) => state.tById[id].neighbors.some((nb) => state.owners[nb] !== fi));
     const pool = borders.length ? borders : owned;
+    let front = null;
+    for (const id of borders) {
+      for (const nb of state.tById[id].neighbors) {
+        if (!isEnemyTile(fi, nb)) continue;
+        const score = targetValue(fi, nb, leader) + state.troops[id] - state.troops[nb];
+        if (!front || score > front.score) front = { id, score };
+      }
+    }
+    if (front) {
+      const massed = Math.ceil(state.reinforceLeft * 0.65);
+      state.troops[front.id] += massed;
+      state.reinforceLeft -= massed;
+    }
     while (state.reinforceLeft > 0) {
       pool.sort((a, b) => {
         const scoreA = (state.tById[a].govCore && f.isGov ? -3 : 0) + state.troops[a];
@@ -602,14 +694,14 @@
     state.phase = "attack";
     let actions = 0;
     while (actions < 14 && state.phase !== "gameover") {
-      // Priority A: free-claim adjacent unclaimed tiles (preferring Capitals & Airports)
+      // Priority A: free-claim adjacent unclaimed tiles (preferring region progress, Capitals & Airports)
       let bestClaim = null;
-      for (const fromId of getOwned(fi)) {
+      for (const fromId of state.claimsThisTurn < CLAIMS_PER_TURN ? getOwned(fi) : []) {
         if (state.troops[fromId] < 2) continue;
         for (const toId of state.tById[fromId].neighbors) {
           if (state.owners[toId] !== undefined) continue;
           const t = state.tById[toId];
-          const score = (t.capital ? 10 : 0) + (t.airport ? 6 : 0) + state.troops[fromId] * 0.1;
+          const score = (t.capital ? 6 : 0) + (t.airport ? 2 : 0) + regionShareWith(fi, toId) * 8 + state.troops[fromId] * 0.1;
           if (!bestClaim || score > bestClaim.score) {
             bestClaim = { fromId, toId, score };
           }
@@ -622,6 +714,7 @@
         state.troops[bestClaim.fromId] -= moveAmt;
         state.troops[bestClaim.toId] = moveAmt;
         state.capturedThisTurn = true;
+        state.claimsThisTurn += 1;
         logEvent(`${f.name} claimed ${state.tById[bestClaim.toId].name} (${moveAmt} troops).`);
         continue;
       }
@@ -633,8 +726,10 @@
         for (const toId of state.tById[fromId].neighbors) {
           if (state.owners[toId] === undefined || state.owners[toId] === fi) continue;
           const diff = state.troops[fromId] - state.troops[toId];
-          if (diff >= 2 && (!best || diff > best.diff)) {
-            best = { fromId, toId, diff };
+          if (diff < 2) continue;
+          const score = targetValue(fi, toId, leader) + diff;
+          if (!best || score > best.score) {
+            best = { fromId, toId, score };
           }
         }
       }
@@ -645,7 +740,8 @@
         res = resolveRoll(best.fromId, best.toId);
         if (state.phase === "gameover") return;
         if (res.conquered) {
-          const moveAmt = Math.max(res.minMove, Math.floor((state.troops[best.fromId] - 1) * 0.7));
+          const stillFront = state.tById[best.fromId].neighbors.some((nb) => isEnemyTile(fi, nb));
+          const moveAmt = Math.max(res.minMove, Math.floor((state.troops[best.fromId] - 1) * (stillFront ? 0.7 : 1)));
           state.troops[best.fromId] -= moveAmt;
           state.troops[best.toId] += moveAmt;
           break;
@@ -659,8 +755,12 @@
     const interior = myOwned
       .filter((id) => state.troops[id] > 2 && state.tById[id].neighbors.every((nb) => state.owners[nb] === fi))
       .sort((a, b) => state.troops[b] - state.troops[a]);
+    const threat = (id) => state.tById[id].neighbors
+      .filter((nb) => isEnemyTile(fi, nb))
+      .reduce((s, nb) => s + state.troops[nb], 0) - state.troops[id];
     const myBorders = myOwned
-      .filter((id) => state.tById[id].neighbors.some((nb) => state.owners[nb] !== fi));
+      .filter((id) => state.tById[id].neighbors.some((nb) => state.owners[nb] !== fi))
+      .sort((a, b) => threat(b) - threat(a));
     if (interior.length && myBorders.length) {
       const from = interior[0];
       const to = myBorders.find((b) => canFortifyOrAirlift(from, b, fi));
@@ -689,7 +789,7 @@
 
     if (state.phase === "reinforce") {
       if (state.owners[id] === state.turnIdx && state.reinforceLeft > 0) {
-        if (f.cards.length >= 5) {
+        while (f.cards.length >= 5) {
           tradeCards(state.turnIdx);
         }
         const amt = state.placePreset === "all"
@@ -697,7 +797,8 @@
           : Math.min(state.placePreset, state.reinforceLeft);
         state.troops[id] += amt;
         state.reinforceLeft -= amt;
-        if (state.reinforceLeft === 0) {
+        // Stay here if a card set can still be traded, so the chance isn't lost
+        if (state.reinforceLeft === 0 && !findCardSet(f.cards)) {
           state.phase = "attack";
           state.selectedId = null;
         }
@@ -755,6 +856,7 @@
     if (state.phase === "attack" && state.selectedId && state.owners[state.selectedId] === state.turnIdx && state.troops[state.selectedId] >= 2) {
       state.tById[state.selectedId].neighbors.forEach((nb) => {
         if (state.owners[nb] === undefined) {
+          if (state.claimsThisTurn >= CLAIMS_PER_TURN) return;
           claimTargets.add(nb);
           validTargets.add(nb);
         } else if (state.owners[nb] !== state.turnIdx) {
@@ -813,6 +915,55 @@
     renderActionPanel();
     renderInspector();
     renderFactions();
+    saveGame();
+  }
+
+  // ---------- Saved Game ----------
+  const SAVED_FIELDS = [
+    "playerCount", "openingMode", "factions", "owners", "troops", "turnIdx", "turnNum", "phase",
+    "reinforceLeft", "selectedId", "targetId", "pendingMove", "capturedThisTurn", "claimsThisTurn",
+    "setsTraded", "lastRoll", "log",
+  ];
+
+  function saveGame() {
+    if (!state.map || state.phase === "setup" || state.phase === "gameover") return;
+    const data = { v: 1 };
+    SAVED_FIELDS.forEach((k) => { data[k] = state[k]; });
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify(data)); } catch { /* storage full or blocked */ }
+  }
+
+  function clearSave() {
+    try { localStorage.removeItem(SAVE_KEY); } catch { /* storage blocked */ }
+  }
+
+  function readSave() {
+    try {
+      const d = JSON.parse(localStorage.getItem(SAVE_KEY));
+      const ok = d && d.v === 1 && SAVED_FIELDS.every((k) => k in d) &&
+        ["reinforce", "attack", "move", "fortify"].includes(d.phase) &&
+        d.factions.length >= 2 && d.factions[d.turnIdx] &&
+        Object.keys(d.troops).length === state.map.territories.length &&
+        Object.keys(d.troops).every((id) => state.tById[id]);
+      return ok ? d : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function resumeGame(data) {
+    SAVED_FIELDS.forEach((k) => { state[k] = data[k]; });
+    $("setup-modal").classList.add("hidden");
+    $("btn-close-setup").classList.remove("hidden");
+    if (state.phase === "move" && state.pendingMove) {
+      $("move-slider").max = state.pendingMove.max;
+      $("move-slider").value = state.pendingMove.max;
+    }
+    renderLog();
+    renderSetupSlots();
+    // An AI turn runs in one step, so it was saved either before it began or after it finished
+    if (state.factions[state.turnIdx].ctrl === "ai") {
+      state.aiTimer = setTimeout(state.phase === "reinforce" ? runAiTurn : endTurn, 520);
+    }
   }
 
   function renderActionPanel() {
@@ -848,24 +999,36 @@
     if (state.phase === "reinforce") {
       $("action-title").textContent = "Reinforce";
       $("action-counter").textContent = `${state.reinforceLeft} left`;
-      $("action-prompt").textContent = `Tap any ${f.name} territory to deploy troops.`;
+      $("action-prompt").textContent = state.reinforceLeft > 0
+        ? `Tap any ${f.name} territory to deploy troops.`
+        : "All troops placed. Trade your card set for more, or keep it and attack.";
       $("reinforce-controls").classList.remove("hidden");
       const canTrade = Boolean(findCardSet(f.cards));
       $("btn-trade-cards").classList.toggle("hidden", !canTrade);
-      $("card-count").textContent = f.cards.length;
+      $("btn-trade-cards").textContent = `Trade 3 Cards for +${nextTradeBonus()} Troops`;
+      $("btn-skip-trade").classList.toggle("hidden", state.reinforceLeft > 0);
+      const held = CARD_TYPES.map((t) => [t, f.cards.filter((c) => c === t).length]).filter(([, c]) => c);
+      $("cards-in-hand").textContent = held.length
+        ? `Your cards: ${held.map(([t, c]) => `${t} ×${c}`).join(", ")}`
+        : "";
       return;
     }
 
     if (state.phase === "attack") {
       const targetIsUnclaimed = Boolean(state.targetId && state.owners[state.targetId] === undefined);
       $("action-title").textContent = targetIsUnclaimed ? "Expand" : "Attack / Expand";
-      $("action-counter").textContent = state.capturedThisTurn ? "Card earned!" : "";
+      const claimsLeft = CLAIMS_PER_TURN - state.claimsThisTurn;
+      const anyUnclaimed = state.map.territories.some((t) => state.owners[t.id] === undefined);
+      $("action-counter").textContent = anyUnclaimed
+        ? `${claimsLeft} claim${claimsLeft === 1 ? "" : "s"} left`
+        : (state.capturedThisTurn ? "Card earned!" : "");
       $("attack-controls").classList.remove("hidden");
       const canAct = Boolean(
         state.selectedId && state.targetId &&
         state.owners[state.selectedId] === state.turnIdx &&
         state.owners[state.targetId] !== state.turnIdx &&
-        state.troops[state.selectedId] >= 2
+        state.troops[state.selectedId] >= 2 &&
+        (!targetIsUnclaimed || claimsLeft > 0)
       );
       $("btn-roll").disabled = !canAct;
       $("btn-roll").textContent = targetIsUnclaimed ? "Claim Free" : "Roll Dice";
@@ -886,7 +1049,11 @@
             `<strong>${a.name}</strong> (${state.troops[a.id]}) → <strong>${b.name}</strong> (${state.troops[b.id]})`;
         }
       } else {
-        $("action-prompt").textContent = "Tap one of your tiles (2+ troops), then tap an unclaimed (green) or enemy (gold) neighbor.";
+        $("action-prompt").textContent = !anyUnclaimed
+          ? "Tap one of your tiles (2+ troops), then tap an enemy (gold) neighbor."
+          : claimsLeft > 0
+            ? "Tap one of your tiles (2+ troops), then tap an unclaimed (green) or enemy (gold) neighbor."
+            : `You've claimed ${CLAIMS_PER_TURN} tiles, the most allowed in one turn. You can still attack enemies.`;
         $("combat-preview").textContent = "No target selected.";
       }
       return;
@@ -962,7 +1129,7 @@
       badge.classList.add("hidden");
     }
     const features = [];
-    if (t.govCore) features.push(`★ ${t.govLabel} (+2 start)`);
+    if (t.govCore) features.push(`★ ${t.govLabel} `);
     if (t.capital) features.push(`◆ ${t.capital} (+2/turn)`);
     if (t.airport) features.push("✈ Airport Hub (airlift)");
     $("insp-body").innerHTML = `
@@ -1018,11 +1185,19 @@
   }
 
   function logEvent(msg) {
+    state.log.unshift(msg);
+    state.log.length = Math.min(state.log.length, 50);
+    renderLog();
+  }
+
+  function renderLog() {
     const ul = $("log-list");
-    const li = document.createElement("li");
-    li.textContent = msg;
-    ul.prepend(li);
-    while (ul.children.length > 50) ul.lastElementChild.remove();
+    ul.innerHTML = "";
+    state.log.forEach((msg) => {
+      const li = document.createElement("li");
+      li.textContent = msg;
+      ul.appendChild(li);
+    });
   }
 
   function showVictory(winner) {
@@ -1075,7 +1250,11 @@
       $("regions-modal").classList.add("hidden");
       history.replaceState(null, "", "#game");
     });
-    $("btn-clear-log").addEventListener("click", () => { $("log-list").innerHTML = ""; });
+    $("btn-clear-log").addEventListener("click", () => {
+      state.log = [];
+      renderLog();
+      saveGame();
+    });
 
     // Reinforce presets
     document.querySelectorAll("#place-presets button").forEach((btn) => {
@@ -1089,12 +1268,19 @@
       tradeCards(state.turnIdx);
       render();
     });
+    $("btn-skip-trade").addEventListener("click", () => {
+      state.phase = "attack";
+      state.selectedId = null;
+      render();
+    });
 
     // Attack / Claim Free button
     $("btn-roll").addEventListener("click", () => {
       if (!state.selectedId || !state.targetId) return;
       // Unclaimed territory: free claim with no dice!
       if (state.owners[state.targetId] === undefined) {
+        if (state.claimsThisTurn >= CLAIMS_PER_TURN) return;
+        state.claimsThisTurn += 1;
         state.owners[state.targetId] = state.turnIdx;
         state.troops[state.targetId] = 0;
         state.capturedThisTurn = true;
@@ -1189,8 +1375,10 @@
     initTheme();
     initMapControls();
     initUI();
-    renderSetupSlots();
     await loadMap();
+    const saved = readSave();
+    if (saved) resumeGame(saved);
+    else renderSetupSlots();
     if (location.hash === "#rules") $("rules-modal").classList.remove("hidden");
     if (location.hash === "#regions") $("regions-modal").classList.remove("hidden");
     render();
