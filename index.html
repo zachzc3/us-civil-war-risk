@@ -48,6 +48,12 @@
             <clipPath id="us-clip">
               <path id="us-clip-path" d="" />
             </clipPath>
+            <marker id="fx-arrow-edge-head" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="17" markerHeight="17" markerUnits="userSpaceOnUse" orient="auto">
+              <path d="M0,0L10,5L0,10Z" fill="#fff" />
+            </marker>
+            <marker id="fx-arrow-head" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto">
+              <path d="M0,0L10,5L0,10Z" fill="#111820" />
+            </marker>
             <filter id="drop-shadow" x="-5%" y="-5%" width="110%" height="110%">
               <feDropShadow dx="0" dy="4" stdDeviation="6" flood-opacity="0.22" />
             </filter>
@@ -57,14 +63,17 @@
             <g id="layer-cells" clip-path="url(#us-clip)"></g>
             <g id="layer-links"></g>
             <path id="us-outline" class="us-outline" d="" />
+            <g id="layer-fx"></g>
             <g id="layer-badges"></g>
           </g>
         </svg>
 
+        <div class="map-chip hidden" id="map-chip"></div>
+
         <div class="map-controls" aria-label="Map zoom controls">
-          <button id="zoom-in" class="btn btn-icon btn-sm" type="button" title="Zoom in">+</button>
-          <button id="zoom-out" class="btn btn-icon btn-sm" type="button" title="Zoom out">−</button>
-          <button id="zoom-reset" class="btn btn-icon btn-sm" type="button" title="Reset view">⌖</button>
+          <button id="zoom-in" class="btn btn-icon btn-sm" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+          <button id="zoom-out" class="btn btn-icon btn-sm" type="button" title="Zoom out" aria-label="Zoom out">−</button>
+          <button id="zoom-reset" class="btn btn-icon btn-sm" type="button" title="Reset view" aria-label="Reset view">⌖</button>
         </div>
 
         <div class="map-legend">
@@ -137,7 +146,16 @@
         </div>
 
         <div id="ai-controls" class="control-group hidden">
-          <p class="small muted">AI faction is executing orders…</p>
+          <div class="row-gap">
+            <span class="small">AI speed:</span>
+            <div class="seg-btns" id="ai-speed">
+              <button type="button" data-speed="slow" class="btn btn-xs">Slow</button>
+              <button type="button" data-speed="normal" class="btn btn-xs">Normal</button>
+              <button type="button" data-speed="fast" class="btn btn-xs">Fast</button>
+              <button type="button" data-speed="instant" class="btn btn-xs">Instant</button>
+            </div>
+          </div>
+          <button id="btn-skip-ai" class="btn btn-secondary btn-block" type="button">Skip to My Turn</button>
         </div>
 
         <div id="last-roll" class="last-roll hidden"></div>

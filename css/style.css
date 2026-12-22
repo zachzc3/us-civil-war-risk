@@ -393,6 +393,38 @@ code {
   pointer-events: none;
 }
 
+.badge-group.no-label .badge-label {
+  display: none;
+}
+
+/* The AI action being shown */
+.tile-poly.is-fx {
+  stroke: #ffffff;
+  stroke-width: 3.5;
+  filter: brightness(1.25);
+}
+
+.fx-arrow-edge,
+.fx-arrow {
+  fill: none;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+.fx-arrow-edge {
+  stroke: #ffffff;
+  stroke-width: 6.5;
+}
+
+.fx-arrow {
+  stroke: #111820;
+  stroke-width: 3;
+}
+
+.map-chip {
+  display: none;
+}
+
 .badge-circle {
   stroke: rgba(0, 0, 0, 0.65);
   stroke-width: 1.3;
@@ -893,5 +925,170 @@ code {
 
   .btn {
     padding: 8px 12px;
+  }
+}
+
+/* Phones: the map fills the screen above a pinned control panel */
+@media (max-width: 640px) {
+  body {
+    padding-bottom: var(--panel-h, 200px);
+  }
+
+  .topbar {
+    padding: 6px 8px;
+    gap: 6px;
+  }
+
+  .brand-mark {
+    display: none;
+  }
+
+  .brand h1 {
+    font-size: 1.1rem;
+    white-space: nowrap;
+  }
+
+  .topbar-actions {
+    flex-wrap: nowrap;
+    gap: 0;
+  }
+
+  .topbar-actions .btn {
+    min-height: 40px;
+    padding: 6px 7px;
+    font-size: 0.8rem;
+  }
+
+  .topbar-actions .btn-icon {
+    min-width: 40px;
+  }
+
+  @media (max-width: 374px) {
+    .brand h1 {
+      font-size: 1rem;
+    }
+
+    .topbar-actions .btn {
+      padding: 6px 5px;
+      font-size: 0.75rem;
+    }
+  }
+
+  .layout {
+    padding: 6px 6px 16px;
+    gap: 8px;
+  }
+
+  .map-stage {
+    gap: 6px;
+  }
+
+  .status-ribbon {
+    flex-wrap: nowrap;
+    padding: 5px 10px;
+  }
+
+  .turn-pill {
+    min-width: 0;
+  }
+
+  .turn-pill strong {
+    font-size: 0.9rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* The pinned panel already names the phase */
+  .phase-badge {
+    display: none;
+  }
+
+  .ribbon-stats {
+    font-size: 0.78rem;
+    white-space: nowrap;
+  }
+
+  .sep {
+    margin: 0 2px;
+  }
+
+  #map-svg {
+    aspect-ratio: auto;
+    height: max(260px, calc(100vh - 325px));
+    height: max(260px, calc(100dvh - 325px));
+  }
+
+  .map-controls {
+    top: 8px;
+    right: 8px;
+    bottom: auto;
+    gap: 6px;
+  }
+
+  .map-controls .btn {
+    width: 42px;
+    height: 42px;
+    padding: 0;
+  }
+
+  .map-chip {
+    display: block;
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    max-width: calc(100% - 70px);
+    padding: 5px 9px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    pointer-events: none;
+  }
+
+  .action-card {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 15;
+    max-height: 60vh;
+    overflow-y: auto;
+    padding: 10px 12px max(10px, env(safe-area-inset-bottom));
+    border-width: 1px 0 0;
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 -4px 18px rgba(15, 23, 32, 0.2);
+  }
+
+  .action-card .card-head {
+    margin-bottom: 3px;
+  }
+
+  .action-card p {
+    margin-bottom: 7px;
+    font-size: 0.8rem;
+    line-height: 1.35;
+  }
+
+  .action-card #cards-in-hand:empty {
+    display: none;
+  }
+
+  .action-card .btn {
+    min-height: 42px;
+  }
+
+  .action-card .seg-btns {
+    flex: 1;
+  }
+
+  .action-card .seg-btns .btn,
+  #attack-controls .row-gap .btn {
+    flex: 1;
+  }
+
+  .action-card .slider-row input[type="range"] {
+    height: 32px;
   }
 }

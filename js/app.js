@@ -53,6 +53,13 @@
     claimsThisTurn: 0,
     setsTraded: 0,
     log: [],
+    aiSpeed: "normal",
+    aiSkip: false,
+    aiStep: null,
+    aiFx: null,       // the AI action being shown: { kind, from, to, tiles, text }
+    phone: false,
+    followAi: true,
+    playerView: null, // where the player had the map before it followed the AI
     zoom: 1,
     panX: 0,
     panY: 0,
@@ -181,70 +188,222 @@
     });
   }
 
+  // ---------- Map View ----------
+  const MAX_ZOOM = 5;
+  const MAP_CX = 500;
+  const MAP_CY = 310;
+  const phoneQuery = globalThis.matchMedia?.("(max-width: 640px)");
+  let viewAnim = 0;
+
+  // Pixels per map unit, and how many map units fit in the frame. On phones the frame is
+  // taller than the map, so vh is larger than the map's own 620.
+  function viewFrame() {
+    const r = $("map-svg").getBoundingClientRect();
+    const s = Math.min(r.width / 1000, r.height / 620) || 1;
+    return { r, s, vw: r.width / s, vh: r.height / s };
+  }
+
+  function clientToMap(x, y) {
+    const { r, s } = viewFrame();
+    return [MAP_CX + (x - r.left - r.width / 2) / s, MAP_CY + (y - r.top - r.height / 2) / s];
+  }
+
+  function clampPan(zoom, panX, panY) {
+    const { vw, vh } = viewFrame();
+    const limX = Math.max(0, (1000 * zoom - vw) / 2);
+    const limY = Math.max(0, (620 * zoom - vh) / 2);
+    return [Math.max(-limX, Math.min(limX, panX)), Math.max(-limY, Math.min(limY, panY))];
+  }
+
+  function setView(zoom, panX, panY) {
+    cancelAnimationFrame(viewAnim);
+    state.zoom = Math.max(1, Math.min(MAX_ZOOM, zoom));
+    [state.panX, state.panY] = clampPan(state.zoom, panX, panY);
+    applyViewport();
+  }
+
   function applyViewport() {
-    const tx = state.panX;
-    const ty = state.panY;
-    const z = state.zoom;
-    const cx = 500;
-    const cy = 310;
     // When zoomed in, a finger drag pans the map instead of scrolling the page
-    $("map-svg").style.touchAction = z > 1 ? "none" : "";
+    $("map-svg").style.touchAction = state.zoom > 1 ? "none" : "pan-y";
     $("map-viewport").setAttribute(
       "transform",
-      `translate(${cx + tx},${cy + ty}) scale(${z}) translate(${-cx},${-cy})`
+      `translate(${MAP_CX + state.panX},${MAP_CY + state.panY}) scale(${state.zoom}) translate(${-MAP_CX},${-MAP_CY})`
     );
+    scaleBadges();
+  }
+
+  // Keep troop counts readable at any zoom: grow each badge toward a set size on screen,
+  // but never so far that it runs into its nearest neighbor.
+  let badgeScaleKey = "";
+  function scaleBadges() {
+    if (!state.map) return;
+    const pxPerUnit = viewFrame().s * state.zoom;
+    const key = pxPerUnit.toFixed(3);
+    if (key === badgeScaleKey) return;
+    badgeScaleKey = key;
+    document.querySelectorAll(".badge-group").forEach((g) => {
+      const t = state.tById[g.dataset.id];
+      t.gap ??= Math.min(...state.map.territories.filter((o) => o !== t).map((o) => Math.hypot(o.x - t.x, o.y - t.y)));
+      const k = Math.max(0.7, Math.min(10 / (10.5 * pxPerUnit), Math.max(1, t.gap / 33), 2));
+      g.setAttribute("transform", `translate(${t.x},${t.y}) scale(${k}) translate(${-t.x},${-t.y})`);
+      g.classList.toggle("no-label", 8.5 * k * pxPerUnit < 5);
+    });
+  }
+
+  // Zoom while keeping one map point under the same spot on screen
+  function zoomAround(zoom, [px, py], [toX, toY] = [px, py], from = state) {
+    const z = Math.max(1, Math.min(MAX_ZOOM, zoom));
+    const ratio = z / from.zoom;
+    setView(z, toX - MAP_CX - ratio * (px - MAP_CX - from.panX), toY - MAP_CY - ratio * (py - MAP_CY - from.panY));
+  }
+
+  // On phones, start zoomed in enough to fill the taller frame
+  function homeZoom() {
+    return state.phone ? Math.max(1, Math.min(2.4, viewFrame().vh / 620)) : 1;
+  }
+
+  function animatePan(panX, panY) {
+    cancelAnimationFrame(viewAnim);
+    const [x1, y1] = clampPan(state.zoom, panX, panY);
+    if (document.hidden || globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setView(state.zoom, x1, y1);
+      return;
+    }
+    const [x0, y0, t0] = [state.panX, state.panY, performance.now()];
+    const frame = (now) => {
+      const p = Math.max(0, Math.min(1, (now - t0) / 260));
+      const ease = 1 - (1 - p) ** 3;
+      state.panX = x0 + (x1 - x0) * ease;
+      state.panY = y0 + (y1 - y0) * ease;
+      applyViewport();
+      if (p < 1) viewAnim = requestAnimationFrame(frame);
+    };
+    viewAnim = requestAnimationFrame(frame);
+  }
+
+  // Center on the middle of a faction's largest cluster of territory
+  function focusFaction(fi) {
+    const owned = getOwned(fi);
+    const links = (id) => state.tById[id].neighbors.filter((n) => state.owners[n] === fi).length;
+    const id = owned.sort((a, b) => links(b) - links(a) || state.troops[b] - state.troops[a])[0];
+    const z = homeZoom();
+    if (id) setView(z, -z * (state.tById[id].x - MAP_CX), -z * (state.tById[id].y - MAP_CY));
+  }
+
+  // When zoomed in, move the map so the AI's action is on screen
+  function followAiAction() {
+    const fx = state.aiFx;
+    if (!fx || state.zoom <= 1 || !state.followAi) return;
+    const ids = fx.tiles ? [fx.tiles[0]] : [fx.from, fx.to];
+    const { vw, vh } = viewFrame();
+    const visible = ids.every((id) => {
+      const t = state.tById[id];
+      return Math.abs(state.panX + state.zoom * (t.x - MAP_CX)) < vw * 0.42 &&
+        Math.abs(state.panY + state.zoom * (t.y - MAP_CY)) < vh * 0.4;
+    });
+    if (visible) return;
+    state.playerView ??= { zoom: state.zoom, panX: state.panX, panY: state.panY };
+    const mid = (k) => ids.reduce((n, id) => n + state.tById[id][k], 0) / ids.length;
+    animatePan(-state.zoom * (mid("x") - MAP_CX), -state.zoom * (mid("y") - MAP_CY));
+  }
+
+  function returnToPlayerView() {
+    const view = state.playerView;
+    state.playerView = null;
+    state.followAi = true;
+    if (state.phone && state.factions.filter((f) => f.ctrl === "human" && !f.eliminated).length > 1) {
+      focusFaction(state.turnIdx);
+    } else if (view) {
+      animatePan(view.panX, view.panY);
+    }
+  }
+
+  // The view belongs to the player as soon as they move it, even during an AI turn
+  function playerMovedMap() {
+    state.playerView = null;
+    if (state.factions[state.turnIdx]?.ctrl === "ai") state.followAi = false;
+  }
+
+  function resetView() {
+    const human = state.factions.findIndex((f) => f.ctrl === "human" && !f.eliminated);
+    if (state.phone && human >= 0) {
+      focusFaction(state.factions[state.turnIdx].ctrl === "human" ? state.turnIdx : human);
+    } else {
+      setView(homeZoom(), 0, 0);
+    }
   }
 
   function initMapControls() {
-    $("zoom-in").addEventListener("click", () => {
-      state.zoom = Math.min(2.6, +(state.zoom + 0.3).toFixed(2));
-      applyViewport();
-    });
-    $("zoom-out").addEventListener("click", () => {
-      state.zoom = Math.max(1, +(state.zoom - 0.3).toFixed(2));
-      if (state.zoom === 1) { state.panX = 0; state.panY = 0; }
-      applyViewport();
-    });
+    const zoomBy = (factor) => {
+      playerMovedMap();
+      zoomAround(state.zoom * factor, [MAP_CX, MAP_CY]);
+    };
+    $("zoom-in").addEventListener("click", () => zoomBy(1.4));
+    $("zoom-out").addEventListener("click", () => zoomBy(1 / 1.4));
+    // Switches between the whole country and the closer starting view on phones
     $("zoom-reset").addEventListener("click", () => {
-      state.zoom = 1;
-      state.panX = 0;
-      state.panY = 0;
-      applyViewport();
+      playerMovedMap();
+      if (state.phone && state.zoom <= 1.01) resetView();
+      else setView(1, 0, 0);
     });
 
-    // Drag to pan when zoomed in
-    let dragging = false;
-    let startX = 0;
-    let startY = 0;
-    let startPanX = 0;
-    let startPanY = 0;
-    let moved = false;
+    state.phone = phoneQuery.matches;
+    phoneQuery.addEventListener("change", () => {
+      state.phone = phoneQuery.matches;
+      resetView();
+    });
+    window.addEventListener("resize", () => setView(state.zoom, state.panX, state.panY));
+
+    // Leave room at the bottom of the page for the pinned controls on phones
+    new ResizeObserver(() => {
+      document.documentElement.style.setProperty("--panel-h", `${$("action-card").offsetHeight}px`);
+    }).observe($("action-card"));
+
+    // One finger (or the mouse) drags a zoomed map; two fingers pinch
     const svg = $("map-svg");
+    const pointers = new Map();
+    let gesture = null;
+    let moved = false;
+    const startGesture = () => {
+      const pts = [...pointers.values()];
+      gesture = pts.length === 0 ? null : {
+        pts,
+        start: { zoom: state.zoom, panX: state.panX, panY: state.panY },
+      };
+    };
+    const middle = (pts) => clientToMap((pts[0].x + pts[1].x) / 2, (pts[0].y + pts[1].y) / 2);
+    const spread = (pts) => Math.max(1, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y));
+
     svg.addEventListener("pointerdown", (e) => {
-      moved = false;
-      if (state.zoom <= 1) return;
-      dragging = true;
-      startX = e.clientX;
-      startY = e.clientY;
-      startPanX = state.panX;
-      startPanY = state.panY;
+      if (pointers.size === 0) moved = false;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      startGesture();
     });
     window.addEventListener("pointermove", (e) => {
-      if (!dragging) return;
-      const dx = e.clientX - startX;
-      const dy = e.clientY - startY;
+      if (!pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const pts = [...pointers.values()];
+      if (pts.length >= 2) {
+        moved = true;
+        playerMovedMap();
+        zoomAround(gesture.start.zoom * spread(pts) / spread(gesture.pts), middle(gesture.pts), middle(pts), gesture.start);
+        return;
+      }
+      if (state.zoom <= 1) return;
+      const dx = pts[0].x - gesture.pts[0].x;
+      const dy = pts[0].y - gesture.pts[0].y;
       if (!moved && Math.hypot(dx, dy) < 6) return;
       moved = true;
-      const unitsPerPx = 1000 / svg.getBoundingClientRect().width;
-      const limX = 500 * (state.zoom - 1);
-      const limY = 310 * (state.zoom - 1);
-      state.panX = Math.max(-limX, Math.min(limX, startPanX + dx * unitsPerPx));
-      state.panY = Math.max(-limY, Math.min(limY, startPanY + dy * unitsPerPx));
-      applyViewport();
+      playerMovedMap();
+      const { s } = viewFrame();
+      setView(state.zoom, gesture.start.panX + dx / s, gesture.start.panY + dy / s);
     });
-    window.addEventListener("pointerup", () => { dragging = false; });
-    window.addEventListener("pointercancel", () => { dragging = false; });
-    // The click that ends a drag must not place troops or pick a target
+    const release = (e) => {
+      if (pointers.delete(e.pointerId)) startGesture();
+    };
+    window.addEventListener("pointerup", release);
+    window.addEventListener("pointercancel", release);
+    // The click that ends a drag or pinch must not place troops or pick a target
     svg.addEventListener("click", (e) => {
       if (!moved) return;
       moved = false;
@@ -547,6 +706,7 @@
       state.owners[toId] = attackerIdx;
       state.troops[toId] = 0;
       state.capturedThisTurn = true;
+      (state.factions[defenderIdx].losses ||= []).push(state.tById[toId].name);
       logEvent(`${state.factions[attackerIdx].name} captured ${state.tById[toId].name} from ${state.factions[defenderIdx].name}!`);
 
       // Check elimination
@@ -594,12 +754,18 @@
     state.capturedThisTurn = false;
     state.claimsThisTurn = 0;
     state.lastRoll = null;
+    state.aiFx = null;
+    state.aiStep = null;
 
     logEvent(`— Turn ${state.turnNum}: ${f.name} (+${r.total}: ${r.base} base, +${r.capBonus} capitals, +${r.regBonus} regions).`);
     render();
 
     if (f.ctrl === "ai") {
-      state.aiTimer = setTimeout(runAiTurn, 520);
+      if (!hasLivingHuman()) state.aiSkip = false;
+      state.aiTimer = setTimeout(playAiTurn, state.aiSkip ? 0 : Math.min(450, AI_SPEEDS[state.aiSpeed]));
+    } else {
+      state.aiSkip = false;
+      returnToPlayerView();
     }
   }
 
@@ -611,6 +777,7 @@
       f.cards.push(card);
       logEvent(`${f.name} earned a command card (${card}).`);
     }
+    f.losses = [];
     const prevIdx = state.turnIdx;
     do {
       state.turnIdx = (state.turnIdx + 1) % state.factions.length;
@@ -650,44 +817,61 @@
     return state.owners[id] !== undefined && state.owners[id] !== fi;
   }
 
-  function runAiTurn() {
-    if (state.phase === "gameover") return;
+  // Plays an AI turn one visible action at a time. Each yield describes what just happened, so
+  // the page can show it; the simulator just runs the steps straight through.
+  function* aiTurnSteps() {
+    if (state.phase === "gameover" || state.phase === "fortify") return;
     const fi = state.turnIdx;
     const f = state.factions[fi];
-
-    // 1. Trade cards if possible
-    while (findCardSet(f.cards)) {
-      tradeCards(fi);
-    }
-
-    // 2. Reinforce: mass about two thirds on the most promising front, then shore up
-    //    the weakest borders (Gov favors its core sites)
     const leader = getLeader();
-    const owned = getOwned(fi);
-    const borders = owned.filter((id) => state.tById[id].neighbors.some((nb) => state.owners[nb] !== fi));
-    const pool = borders.length ? borders : owned;
-    let front = null;
-    for (const id of borders) {
-      for (const nb of state.tById[id].neighbors) {
-        if (!isEnemyTile(fi, nb)) continue;
-        const score = targetValue(fi, nb, leader) + state.troops[id] - state.troops[nb];
-        if (!front || score > front.score) front = { id, score };
+
+    if (state.phase === "reinforce") {
+      const before = { ...state.troops };
+      // 1. Trade cards if possible
+      while (findCardSet(f.cards)) {
+        tradeCards(fi);
       }
-    }
-    if (front) {
-      const massed = Math.ceil(state.reinforceLeft * 0.65);
-      state.troops[front.id] += massed;
-      state.reinforceLeft -= massed;
-    }
-    while (state.reinforceLeft > 0) {
-      pool.sort((a, b) => {
-        const scoreA = (state.tById[a].govCore && f.isGov ? -3 : 0) + state.troops[a];
-        const scoreB = (state.tById[b].govCore && f.isGov ? -3 : 0) + state.troops[b];
-        return scoreA - scoreB;
-      });
-      const pick = pool[Math.floor(Math.random() * Math.min(3, pool.length))];
-      state.troops[pick] += 1;
-      state.reinforceLeft -= 1;
+
+      // 2. Reinforce: mass about two thirds on the most promising front, then shore up
+      //    the weakest borders (Gov favors its core sites)
+      const owned = getOwned(fi);
+      const borders = owned.filter((id) => state.tById[id].neighbors.some((nb) => state.owners[nb] !== fi));
+      const pool = borders.length ? borders : owned;
+      let front = null;
+      for (const id of borders) {
+        for (const nb of state.tById[id].neighbors) {
+          if (!isEnemyTile(fi, nb)) continue;
+          const score = targetValue(fi, nb, leader) + state.troops[id] - state.troops[nb];
+          if (!front || score > front.score) front = { id, score };
+        }
+      }
+      if (front) {
+        const massed = Math.ceil(state.reinforceLeft * 0.65);
+        state.troops[front.id] += massed;
+        state.reinforceLeft -= massed;
+      }
+      while (state.reinforceLeft > 0) {
+        pool.sort((a, b) => {
+          const scoreA = (state.tById[a].govCore && f.isGov ? -3 : 0) + state.troops[a];
+          const scoreB = (state.tById[b].govCore && f.isGov ? -3 : 0) + state.troops[b];
+          return scoreA - scoreB;
+        });
+        const pick = pool[Math.floor(Math.random() * Math.min(3, pool.length))];
+        state.troops[pick] += 1;
+        state.reinforceLeft -= 1;
+      }
+
+      const placed = getOwned(fi).filter((id) => state.troops[id] > before[id])
+        .sort((a, b) => (state.troops[b] - before[b]) - (state.troops[a] - before[a]));
+      const total = placed.reduce((n, id) => n + state.troops[id] - before[id], 0);
+      state.phase = "attack";
+      if (placed.length) {
+        yield {
+          kind: "reinforce",
+          tiles: placed,
+          text: `Placed ${total} troops${placed.length > 1 ? `, including ${state.troops[placed[0]] - before[placed[0]]}` : ""} in ${state.tById[placed[0]].name}.`,
+        };
+      }
     }
 
     // 3. Expand into unclaimed tiles first, then attack favorable enemy targets
@@ -716,6 +900,7 @@
         state.capturedThisTurn = true;
         state.claimsThisTurn += 1;
         logEvent(`${f.name} claimed ${state.tById[bestClaim.toId].name} (${moveAmt} troops).`);
+        yield { kind: "claim", from: bestClaim.fromId, to: bestClaim.toId, text: `Claimed ${state.tById[bestClaim.toId].name}.` };
         continue;
       }
 
@@ -736,6 +921,7 @@
       if (!best) break;
       actions += 1;
       let res = null;
+      const defender = state.factions[state.owners[best.toId]].name;
       while (state.troops[best.fromId] >= 2 && state.owners[best.toId] !== fi) {
         res = resolveRoll(best.fromId, best.toId);
         if (state.phase === "gameover") return;
@@ -748,7 +934,17 @@
         }
         if (state.troops[best.fromId] <= state.troops[best.toId]) break;
       }
+      const won = state.owners[best.toId] === fi;
+      const place = state.tById[best.toId].name;
+      yield {
+        kind: "attack",
+        from: best.fromId,
+        to: best.toId,
+        text: won ? `Took ${place} from ${defender}.` : `Attacked ${place}, but ${defender} held it.`,
+      };
     }
+
+    state.phase = "fortify";
 
     // 4. Simple fortify/airlift from safest interior tile to an active border
     const myOwned = getOwned(fi);
@@ -771,11 +967,46 @@
         if (isAirliftPair(from, to, fi)) {
           logEvent(`${f.name} airlifted ${amt} troop(s): ${state.tById[from].short} → ${state.tById[to].short}.`);
         }
+        yield { kind: "move", from, to, text: `Moved ${amt} troops to ${state.tById[to].name}.` };
       }
     }
+  }
 
-    render();
-    state.aiTimer = setTimeout(endTurn, 420);
+  function runAiTurn() {
+    const steps = aiTurnSteps();
+    while (!steps.next().done);
+  }
+
+  // ---------- AI Playback ----------
+  // Pause after each AI action, in milliseconds. 0 plays the whole turn at once.
+  const AI_SPEEDS = { slow: 1500, normal: 800, fast: 300, instant: 0 };
+
+  function hasLivingHuman() {
+    return state.factions.some((f) => f.ctrl === "human" && !f.eliminated);
+  }
+
+  function playAiTurn() {
+    const steps = aiTurnSteps();
+    const step = () => {
+      const pause = state.aiSkip ? 0 : AI_SPEEDS[state.aiSpeed];
+      let next = steps.next();
+      while (pause === 0 && !next.done) next = steps.next();
+      state.aiFx = next.done ? null : next.value;
+      if (state.phase === "gameover") return;
+      followAiAction();
+      render();
+      if (next.done) state.aiTimer = setTimeout(endTurn, state.aiSkip ? 0 : Math.max(120, pause / 2));
+      else state.aiTimer = setTimeout(step, pause);
+      state.aiStep = next.done ? null : step;
+    };
+    step();
+  }
+
+  function skipToHumanTurn() {
+    state.aiSkip = true;
+    if (!state.aiStep) return; // between turns: the next one picks this up
+    clearTimeout(state.aiTimer);
+    state.aiStep();
   }
 
   // ---------- Interactions ----------
@@ -853,7 +1084,10 @@
     const validTargets = new Set();
     const airliftTargets = new Set();
     const claimTargets = new Set();
-    if (state.phase === "attack" && state.selectedId && state.owners[state.selectedId] === state.turnIdx && state.troops[state.selectedId] >= 2) {
+    const isHumanTurn = state.factions[state.turnIdx]?.ctrl === "human";
+    if (!isHumanTurn) {
+      // Tapping around during an AI turn only inspects tiles
+    } else if (state.phase === "attack" && state.selectedId && state.owners[state.selectedId] === state.turnIdx && state.troops[state.selectedId] >= 2) {
       state.tById[state.selectedId].neighbors.forEach((nb) => {
         if (state.owners[nb] === undefined) {
           if (state.claimsThisTurn >= CLAIMS_PER_TURN) return;
@@ -872,6 +1106,10 @@
       });
     }
 
+    const fx = state.aiFx;
+    const fxTiles = new Set(fx ? (fx.tiles || [fx.from, fx.to]) : []);
+    renderFxArrow();
+
     document.querySelectorAll(".tile-poly").forEach((el) => {
       const id = el.dataset.id;
       const fi = state.owners[id];
@@ -883,6 +1121,7 @@
         el.setAttribute("fill", state.factions[fi].color);
       }
       el.classList.toggle("is-selected", id === state.selectedId || id === state.targetId);
+      el.classList.toggle("is-fx", fxTiles.has(id));
       el.classList.toggle("is-claimable", claimTargets.has(id) && id !== state.targetId);
       el.classList.toggle("is-airlift", airliftTargets.has(id) && id !== state.targetId);
       el.classList.toggle("is-target", validTargets.has(id) && !claimTargets.has(id) && !airliftTargets.has(id) && id !== state.targetId);
@@ -952,6 +1191,7 @@
 
   function resumeGame(data) {
     SAVED_FIELDS.forEach((k) => { state[k] = data[k]; });
+    resetView();
     $("setup-modal").classList.add("hidden");
     $("btn-close-setup").classList.remove("hidden");
     if (state.phase === "move" && state.pendingMove) {
@@ -960,18 +1200,40 @@
     }
     renderLog();
     renderSetupSlots();
-    // An AI turn runs in one step, so it was saved either before it began or after it finished
+    // An AI turn saved partway through carries on from the phase it had reached
     if (state.factions[state.turnIdx].ctrl === "ai") {
-      state.aiTimer = setTimeout(state.phase === "reinforce" ? runAiTurn : endTurn, 520);
+      state.aiTimer = setTimeout(playAiTurn, 450);
     }
+  }
+
+  function renderFxArrow() {
+    const layer = $("layer-fx");
+    layer.innerHTML = "";
+    const fx = state.aiFx;
+    if (!fx || !fx.from) return;
+    const a = state.tById[fx.from];
+    const b = state.tById[fx.to];
+    const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    // Stop short of the target's badge so its troop count stays readable
+    const end = Math.max(0.5, 1 - 15 / len);
+    const d = `M${a.x},${a.y}L${a.x + (b.x - a.x) * end},${a.y + (b.y - a.y) * end}`;
+    ["fx-arrow-edge", "fx-arrow"].forEach((cls) => {
+      const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      p.setAttribute("d", d);
+      p.setAttribute("class", `${cls} is-${fx.kind}`);
+      p.setAttribute("marker-end", `url(#${cls}-head)`);
+      layer.appendChild(p);
+    });
   }
 
   function renderActionPanel() {
     const f = state.factions[state.turnIdx];
     const groups = ["reinforce-controls", "attack-controls", "move-controls", "fortify-controls", "ai-controls"];
     groups.forEach((id) => $(id).classList.add("hidden"));
-    $("last-roll").classList.toggle("hidden", !state.lastRoll);
-    if (state.lastRoll) {
+    const isAi = f?.ctrl === "ai";
+    const showRoll = Boolean(state.lastRoll) && (!isAi || state.aiFx?.kind === "attack");
+    $("last-roll").classList.toggle("hidden", !showRoll);
+    if (showRoll) {
       const r = state.lastRoll;
       $("last-roll").innerHTML =
         `<strong>${r.from} → ${r.to}:</strong> ` +
@@ -990,9 +1252,10 @@
 
     if (f.ctrl === "ai" && state.phase !== "gameover") {
       $("action-title").textContent = `${f.name} (AI)`;
-      $("action-prompt").textContent = "Calculating moves across the US theater…";
+      $("action-prompt").textContent = state.aiFx ? state.aiFx.text : state.phase === "reinforce" ? "Planning its turn…" : "Turn finished.";
       $("action-counter").textContent = "";
       $("ai-controls").classList.remove("hidden");
+      $("btn-skip-ai").classList.toggle("hidden", !hasLivingHuman());
       return;
     }
 
@@ -1000,7 +1263,8 @@
       $("action-title").textContent = "Reinforce";
       $("action-counter").textContent = `${state.reinforceLeft} left`;
       $("action-prompt").textContent = state.reinforceLeft > 0
-        ? `Tap any ${f.name} territory to deploy troops.`
+        ? (f.losses?.length ? `Lost since your last turn: ${f.losses.join(", ")}. ` : "") +
+          `Tap any ${f.name} territory to deploy troops.`
         : "All troops placed. Trade your card set for more, or keep it and attack.";
       $("reinforce-controls").classList.remove("hidden");
       const canTrade = Boolean(findCardSet(f.cards));
@@ -1030,6 +1294,7 @@
         state.troops[state.selectedId] >= 2 &&
         (!targetIsUnclaimed || claimsLeft > 0)
       );
+      $("combat-preview").classList.toggle("hidden", !canAct);
       $("btn-roll").disabled = !canAct;
       $("btn-roll").textContent = targetIsUnclaimed ? "Claim Free" : "Roll Dice";
       $("btn-roll").classList.toggle("btn-claim", targetIsUnclaimed);
@@ -1054,7 +1319,6 @@
           : claimsLeft > 0
             ? "Tap one of your tiles (2+ troops), then tap an unclaimed (green) or enemy (gold) neighbor."
             : `You've claimed ${CLAIMS_PER_TURN} tiles, the most allowed in one turn. You can still attack enemies.`;
-        $("combat-preview").textContent = "No target selected.";
       }
       return;
     }
@@ -1108,6 +1372,13 @@
 
   function renderInspector() {
     const id = state.targetId || state.selectedId;
+    const chip = $("map-chip");
+    chip.classList.toggle("hidden", !id);
+    if (id) {
+      const fi = state.owners[id];
+      chip.textContent = `${state.tById[id].name} · ` +
+        (fi === undefined ? "Unclaimed" : `${state.factions[fi].name}, ${state.troops[id]}`);
+    }
     if (!id || !state.tById[id]) {
       $("insp-name").textContent = "Select a territory";
       $("insp-badge").classList.add("hidden");
@@ -1222,7 +1493,12 @@
       });
     });
 
-    $("btn-start-game").addEventListener("click", startNewGame);
+    $("btn-start-game").addEventListener("click", () => {
+      startNewGame();
+      state.playerView = null;
+      state.followAi = true;
+      resetView();
+    });
     $("btn-new").addEventListener("click", () => {
       renderSetupSlots();
       $("setup-modal").classList.remove("hidden");
@@ -1369,6 +1645,27 @@
       endTurn();
     });
     $("btn-end-turn").addEventListener("click", endTurn);
+
+    // AI playback
+    const showSpeed = () => document.querySelectorAll("#ai-speed button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.speed === state.aiSpeed);
+    });
+    const savedSpeed = localStorage.getItem("ucwr-ai-speed");
+    if (savedSpeed in AI_SPEEDS) state.aiSpeed = savedSpeed;
+    showSpeed();
+    document.querySelectorAll("#ai-speed button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.aiSpeed = btn.dataset.speed;
+        localStorage.setItem("ucwr-ai-speed", state.aiSpeed);
+        showSpeed();
+        // Move on now instead of waiting out the old pause
+        if (state.aiStep) {
+          clearTimeout(state.aiTimer);
+          state.aiStep();
+        }
+      });
+    });
+    $("btn-skip-ai").addEventListener("click", skipToHumanTurn);
   }
 
   async function boot() {
@@ -1378,7 +1675,10 @@
     await loadMap();
     const saved = readSave();
     if (saved) resumeGame(saved);
-    else renderSetupSlots();
+    else {
+      renderSetupSlots();
+      resetView();
+    }
     if (location.hash === "#rules") $("rules-modal").classList.remove("hidden");
     if (location.hash === "#regions") $("regions-modal").classList.remove("hidden");
     render();

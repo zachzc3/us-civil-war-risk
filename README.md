@@ -16,7 +16,9 @@ A browser-based **60-territory, 9-region** modern US Civil War Risk board game b
 - **✈ Airports (Airlift):** 9 major hub tiles (NYC, Chicago, LA, Atlanta, DFW, Seattle, Miami, NORAD, DC). During Fortify, move troops between any two owned airports even if disconnected by land.
 - **Full Risk Rules:** Reinforce (`max(3, floor(territories ÷ 3))` + Capital + region bonuses + escalating card sets), Expand/Attack (free-claim unclaimed tiles, or up to 3 vs 2 dice + **Auto-Blitz**), and connected Fortify/Airlift.
 - **Pass-and-Play & AI Opponents:** Configure any mix of Human and AI factions for 2–6 players.
-- **Mobile-friendly & Theme Toggle:** Responsive layout, zoom/pan map controls, light and dark mode persisted in `localStorage`.
+- **Watch the AI play:** Each AI move is shown one at a time with an arrow and a caption. Choose Slow, Normal, Fast or Instant, or skip to your turn. When zoomed in, the map follows the action. Your next turn lists what you lost.
+- **Made for phones:** Full-height map with pinch zoom and drag to pan, badges that stay readable at any zoom, and controls pinned to the bottom of the screen.
+- **Theme toggle:** Light and dark mode, saved in `localStorage`.
 
 ## Planned Optional Modules (from design notes)
 
