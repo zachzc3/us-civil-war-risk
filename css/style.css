@@ -930,6 +930,10 @@ code {
 
 /* Phones: the map fills the screen above a pinned control panel */
 @media (max-width: 640px) {
+  .modal-head {
+    display: block;
+  }
+
   body {
     padding-bottom: var(--panel-h, 200px);
   }
