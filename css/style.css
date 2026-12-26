@@ -939,7 +939,12 @@ code {
   }
 
   .topbar {
-    padding: 6px 8px;
+    padding: 6px 6px;
+    gap: 4px;
+  }
+
+  .brand {
+    min-width: 0;
     gap: 6px;
   }
 
@@ -948,33 +953,37 @@ code {
   }
 
   .brand h1 {
-    font-size: 1.1rem;
+    font-size: 1rem;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .topbar-actions {
     flex-wrap: nowrap;
+    flex-shrink: 0;
     gap: 0;
   }
 
   .topbar-actions .btn {
     min-height: 40px;
-    padding: 6px 7px;
-    font-size: 0.8rem;
+    padding: 6px 5px;
+    font-size: 0.76rem;
   }
 
   .topbar-actions .btn-icon {
-    min-width: 40px;
+    min-width: 34px;
+    padding: 6px 4px;
   }
 
   @media (max-width: 374px) {
     .brand h1 {
-      font-size: 1rem;
+      font-size: 0.92rem;
     }
 
     .topbar-actions .btn {
-      padding: 6px 5px;
-      font-size: 0.75rem;
+      padding: 6px 4px;
+      font-size: 0.72rem;
     }
   }
 
